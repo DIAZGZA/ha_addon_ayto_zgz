@@ -11,10 +11,12 @@ Panel para Home Assistant (ingress) que reúne en pestañas los datos de la ciud
 | 🏊 **Piscinas** | Plazas libres por piscina municipal (aforo) | Solo en **temporada** (verano) | 💶 |
 | 🚲 **Bizi** | Bicis y anclajes libres por estación (≈2 min) | ✅ | 💶 |
 | 🅿️ **Aparcamientos** | Ubicación y horario de aparcamientos públicos | Ubicación (sin ocupación) | 💶 |
-| 💧 **Calidad del agua** | Apta/no apta por depósito y red *(agua de consumo, no de piscinas)* | ✅ | — |
+| 💧 **Calidad del agua** | Apta/no apta por depósito y red; **toca un depósito** para ver los valores de la muestra (E. coli, cloro, pH, trihalometanos…) con su límite legal *(agua de consumo, no de piscinas)* | ✅ | — |
 | 🏛️ **Museos** | Catálogo con horario y precio por ficha | — | 💶 |
 | 🚊 **Tranvía** | Próximos tranvías por parada (min) | ✅ | 💶 |
 | 🚌 **Autobús (urbano + interurbano)** | Buscador de paradas (nombre/calle/línea), líneas que sirven cada parada y tiempos cuando los hay. Interurbanos del Consorcio/CTAZ (postes `rural-…`) | ⚠️ tiempo real intermitente | 💶 |
+| 🚦 **Tráfico** | Incidencias en vía pública (cortes y obras): calle, motivo, tramo y fecha de fin | ✅ | — |
+| 🌫️ **Calidad del aire** | 8 estaciones con sus últimos valores diarios (NO₂, O₃, PM10, PM2.5, NO, SO₂, CO…) en µg/m³ | ✅ (media diaria, con ligero retardo) | — |
 
 ## Configuración
 
@@ -29,6 +31,7 @@ Panel para Home Assistant (ingress) que reúne en pestañas los datos de la ciud
 - El **aforo de piscinas** solo tiene datos cuando están abiertas (temporada de verano).
 - La **API de tiempos de bus** del Ayuntamiento es intermitente (a veces responde «Parámetros incorrectos»).
 - La **calidad del agua** se refiere al agua de consumo (depósitos y red municipal), **no** al agua de las piscinas.
+- La **calidad del aire** se publica como media diaria con un ligero retardo, por lo que se muestra el último día disponible (no es el valor de la hora actual). El índice oficial se consulta en la web del Ayuntamiento.
 
 ## Atribución
 

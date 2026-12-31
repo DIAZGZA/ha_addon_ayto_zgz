@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Ayto Zaragoza (NO OFICIAL) — panel de datos abiertos del Ayuntamiento para Home Assistant."""
+import datetime
+import html
 import json
 import os
 import re
@@ -104,9 +106,89 @@ def sec_agua():
     dep = []
     for e in _result(d):
         lr = e.get("lastResult") or {}
-        dep.append({"nombre": e.get("title"), "estado": lr.get("result"), "fecha": (lr.get("creationDate") or "")[:10]})
+        dep.append({"nombre": e.get("title"), "estado": lr.get("result"),
+                    "fecha": (lr.get("creationDate") or "")[:10], "id": lr.get("id")})
     dep.sort(key=lambda x: (x["nombre"] or ""))
     return {"depositos": dep}
+
+
+def sec_agua_boletin(bid):
+    """Valores de la muestra (boletín) de un depósito: E. coli, cloro, pH…"""
+    bid = (bid or "").strip()
+    if not bid:
+        return {"error": "sin id"}
+    d = _get(BASE + "/calidad-agua/boletin/" + urllib.parse.quote(bid) + ".json")
+    grupos = {}
+    for pv in (d.get("parameterValues") or []):
+        p = pv.get("parameter") or {}
+        g = p.get("group") or "Otros parámetros"
+        grupos.setdefault(g, []).append({
+            "nombre": html.unescape(p.get("title") or ""), "valor": pv.get("value"),
+            "unidad": html.unescape(p.get("measurementUnit") or ""),
+            "limite": html.unescape(p.get("parametricValue") or ""),
+            "orden": p.get("order") or "",
+        })
+    for g in grupos:
+        grupos[g].sort(key=lambda x: x["orden"])
+    plant = d.get("plant") or {}
+    return {
+        "nombre": plant.get("title") or d.get("title"),
+        "estado": d.get("result"), "fecha": (d.get("creationDate") or "")[:10],
+        "grupos": [{"grupo": g, "params": v} for g, v in grupos.items()],
+    }
+
+
+def sec_trafico():
+    """Incidencias en vía pública que afectan al tráfico (cortes, obras)."""
+    d = fetch("/via-publica/incidencia", {"rows": 80})
+    inc = []
+    for e in _result(d):
+        inc.append({
+            "titulo": e.get("title"), "calle": e.get("calle"), "motivo": e.get("motivo"),
+            "tramo": e.get("tramo"), "sentido": e.get("sentido"),
+            "tipo": (e.get("tipo") or {}).get("title") if isinstance(e.get("tipo"), dict) else e.get("tipo"),
+            "inicio": (e.get("inicio") or "")[:10], "fin": (e.get("fin") or "")[:10],
+        })
+    return {"incidencias": inc, "total": d.get("totalCount"),
+            "info": "https://www.zaragoza.es/ciudad/viapublica/"}
+
+
+AIRE_CONTAM = ["NO2", "O3", "PM10", "PM2.5", "NO", "SO2", "CO", "Benceno"]
+AIRE_NOMBRE = {"NO2": "NO₂", "O3": "O₃", "PM10": "PM10", "PM2.5": "PM2.5",
+               "NO": "NO", "SO2": "SO₂", "CO": "CO", "Benceno": "Benceno"}
+
+
+def _ult_val(arr):
+    try:
+        a = json.loads(arr) if isinstance(arr, str) else (arr or [])
+    except Exception:  # noqa: BLE001
+        a = []
+    a = [v for v in a if v not in (None, "")]
+    return a[-1] if a else None
+
+
+def sec_aire():
+    """Calidad del aire: estaciones + últimos valores diarios (µg/m³)."""
+    d = fetch("/calidad-aire/listado", {"rows": 20})
+    hoy = datetime.date.today()
+    # la calidad del aire se publica con retardo: la ventana termina unos días atrás
+    ini = (hoy - datetime.timedelta(days=12)).strftime("%d/%m/%Y")
+    fin = (hoy - datetime.timedelta(days=2)).strftime("%d/%m/%Y")
+    out = []
+    for e in _result(d):
+        sid = str(e.get("id"))
+        vals = {}
+        m = fetch("/calidad-aire/estacion/diaria", {"estacion": sid, "fechaInicio": ini, "fechaFin": fin})
+        if isinstance(m, dict):
+            for c in AIRE_CONTAM:
+                v = _ult_val(m.get(c))
+                if v is not None:
+                    vals[AIRE_NOMBRE[c]] = v
+        out.append({"id": sid, "nombre": e.get("title"), "zona": e.get("zona"),
+                    "trafico": e.get("trafico"), "dir": e.get("direccion"), "valores": vals})
+    return {"estaciones": out,
+            "info": "https://www.zaragoza.es/ciudad/medioambiente/atmosfera/calidadaire/",
+            "nota": "Media diaria más reciente en µg/m³. El índice oficial se consulta en la web del Ayuntamiento."}
 
 
 def sec_museos():
@@ -200,6 +282,7 @@ def sec_bus():
 ROUTES = {
     "piscinas": sec_piscinas, "bizi": sec_bizi, "parkings": sec_parkings,
     "agua": sec_agua, "museos": sec_museos, "tranvia": sec_tranvia, "bus": sec_bus,
+    "trafico": sec_trafico, "aire": sec_aire,
 }
 
 
@@ -242,6 +325,8 @@ class Handler(BaseHTTPRequestHandler):
             seg = path.split("/api/", 1)[1].strip("/")
             if seg == "museo":
                 self._send(200, sec_museo(qs.get("id", [""])[0]))
+            elif seg == "agua_boletin":
+                self._send(200, sec_agua_boletin(qs.get("id", [""])[0]))
             elif seg == "postes":
                 self._send(200, sec_postes(qs.get("q", [""])[0]))
             elif seg == "tiempos":
@@ -305,6 +390,8 @@ const TABS=[
  {id:'museos',t:'🏛️ Museos'},
  {id:'tranvia',t:'🚊 Tranvía'},
  {id:'bus',t:'🚌 Autobús (urb/interurb)'},
+ {id:'trafico',t:'🚦 Tráfico'},
+ {id:'aire',t:'🌫️ Calidad del aire'},
 ];
 const tabsEl=document.getElementById('tabs'), panelsEl=document.getElementById('panels');
 const loaded={};
@@ -343,8 +430,18 @@ async function render(id){
    h+='<div class="grid">'+d.aparcamientos.map(a=>`<div class="c" data-n="${esc(a.nombre)} ${esc(a.dir)}"><div class="t">${esc(a.nombre)}</div><div class="mut">${esc(a.dir||'')}</div><div class="mut">🕒 ${esc(a.horario||'—')}</div></div>`).join('')+'</div>';
    el.innerHTML=h;
   }else if(id==='agua'){
-   let h=head('Calidad del agua de consumo','Fuente: datos abiertos · calidad-agua (red y depósitos; NO es agua de piscinas)',null)+search(id);
-   h+='<div class="grid">'+d.depositos.map(x=>{const ok=(x.estado||'').toUpperCase().includes('APTA');return `<div class="c" data-n="${esc(x.nombre)}"><div class="t">${esc(x.nombre)}</div><div>${ok?'<span class="pill pok">'+esc(x.estado)+'</span>':'<span class="pill pbad">'+esc(x.estado||'—')+'</span>'}</div><div class="mut">Muestra: ${esc(x.fecha||'—')}</div></div>`;}).join('')+'</div>';
+   let h=head('Calidad del agua de consumo','Fuente: datos abiertos · calidad-agua (red y depósitos; NO es agua de piscinas). Toca un depósito para ver los valores de la muestra.',null)+search(id);
+   h+='<div class="grid">'+d.depositos.map(x=>{const ok=(x.estado||'').toUpperCase().includes('APTA');const clk=x.id?` style="cursor:pointer" onclick="aguaMuestra('${esc(x.id)}',this)"`:'';const ver=x.id?'<div class="mut" style="color:var(--acc)">Ver valores de la muestra ▾</div>':'';return `<div class="c" data-n="${esc(x.nombre)}"${clk}><div class="t">${esc(x.nombre)}</div><div>${ok?'<span class="pill pok">'+esc(x.estado)+'</span>':'<span class="pill pbad">'+esc(x.estado||'—')+'</span>'}</div><div class="mut">Muestra: ${esc(x.fecha||'—')}</div>${ver}</div>`;}).join('')+'</div>';
+   el.innerHTML=h;
+  }else if(id==='trafico'){
+   let h=head('Tráfico — incidencias en vía pública','Fuente: datos abiertos · via-publica/incidencia (cortes y obras que afectan a la circulación)','https://www.zaragoza.es/ciudad/viapublica/');
+   if(!d.incidencias||!d.incidencias.length){h+='<div class="c">✅ Sin incidencias activas ahora mismo.</div>';}
+   else{h+=search(id)+'<div class="src" style="margin:4px 0 8px">'+(d.total||d.incidencias.length)+' incidencias</div><div class="grid">'+d.incidencias.map(x=>`<div class="c" data-n="${esc(x.titulo)} ${esc(x.calle)} ${esc(x.motivo)}"><div class="t">🚧 ${esc(x.titulo||x.calle)}</div><div class="mut">${esc(x.calle||'')}</div>${x.tramo?'<div class="mut">Tramo: '+esc(x.tramo)+'</div>':''}${x.motivo?'<div style="margin-top:4px">'+esc(x.motivo)+'</div>':''}<div class="mut" style="margin-top:6px">${esc(x.tipo||'')}${x.fin?' · hasta '+esc(x.fin):''}</div></div>`).join('')+'</div>';}
+   el.innerHTML=h;
+  }else if(id==='aire'){
+   let h=head('Calidad del aire','Fuente: datos abiertos · calidad-aire (estaciones de medición; media diaria más reciente)',d.info);
+   h+='<div class="c" style="margin-bottom:10px">🌫️ Valores en <b>µg/m³</b> (media diaria más reciente). '+esc(d.nota||'')+'</div>'+search(id);
+   h+='<div class="grid">'+d.estaciones.map(s=>{const vk=Object.keys(s.valores||{});const vals=vk.length?vk.map(k=>`<div class="row"><span>${esc(k)}</span><span class="min">${esc(s.valores[k])}</span></div>`).join(''):'<div class="mut">Sin datos recientes</div>';return `<div class="c" data-n="${esc(s.nombre)} ${esc(s.zona)}"><div class="t">${esc(s.nombre)}</div><div class="mut">${esc(s.zona||'')}${s.trafico?' · tráfico '+esc(s.trafico):''}</div><div class="mut" style="margin-bottom:4px">${esc(s.dir||'')}</div>${vals}</div>`;}).join('')+'</div>';
    el.innerHTML=h;
   }else if(id==='museos'){
    let h=head('Museos y monumentos','Fuente: datos abiertos · monumento (toca una ficha para horario y precio)',d.tarifas)+search(id);
@@ -370,6 +467,15 @@ async function museo(id,card){
  let box=card.querySelector('.det');
  if(box){box.remove();return;}
  box=document.createElement('div');box.className='det';box.style.marginTop='8px';box.innerHTML=html;card.appendChild(box);
+}
+async function aguaMuestra(id,card){
+ let box=card.querySelector('.det');if(box){box.remove();return;}
+ box=document.createElement('div');box.className='det';box.style.marginTop='8px';box.innerHTML='<span class="mut">Cargando muestra…</span>';card.appendChild(box);
+ const d=await API('agua_boletin?id='+encodeURIComponent(id));
+ if(d.error||!d.grupos||!d.grupos.length){box.innerHTML='<div class="mut">Sin detalle de la muestra.</div>';return;}
+ let h='';
+ d.grupos.forEach(g=>{h+='<div class="src" style="margin:8px 0 2px">'+esc(g.grupo)+'</div>';h+=g.params.map(p=>`<div class="row"><span>${esc(p.nombre)}</span><span class="min">${esc(p.valor)} ${esc(p.unidad||'')}</span></div>`+(p.limite?`<div class="mut" style="margin:-4px 0 2px;text-align:right">límite: ${esc(p.limite)}</div>`:'')).join('');});
+ box.innerHTML=h;
 }
 function busLineas(t){return (t.lineas||[]).length?`<div class="mut">Líneas: ${t.lineas.map(esc).join(', ')}</div>`:'';}
 function busBody(t){return (t.buses&&t.buses.length)?t.buses.map(b=>`<div class="row"><span>${esc(b.linea)} · ${esc(b.destino)}</span><span class="min">${esc(b.tiempo)}</span></div>`).join(''):`<div class="mut">Sin tiempo real ahora. <a href="${t.horarios||'#'}" target="_blank" rel="noopener">Horarios →</a></div>`;}

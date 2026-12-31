@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- **🚦 Tráfico**: nueva pestaña con las incidencias en vía pública (cortes y obras que afectan a la circulación): calle, motivo, tramo, tipo y fecha de fin.
+- **🌫️ Calidad del aire**: nueva pestaña con las 8 estaciones de medición y sus últimos valores diarios (NO₂, O₃, PM10, PM2.5, NO, SO₂, CO…) en µg/m³, además de zona y nivel de tráfico de cada estación.
+- **💧 Calidad del agua**: ahora cada depósito es pulsable y muestra **los valores de la muestra** (boletín): microbiológicos (E. coli, enterococo), químicos (trihalometanos, nitratos…) e indicadores (cloro, pH, conductividad…), con su valor, unidad y límite legal.
+- **Nuevo logo e icono**: Basílica del Pilar con el **río Ebro** en su base y un **león de bronce** (adaptado de una escultura, duotono dorado con su detalle). Arte propio; se mantiene el aviso **NO OFICIAL** y la atribución de texto (sin escudo ni logotipo oficial).
+
 ## 0.2.0
 
 - **Autobús urbano e interurbano** (Consorcio/CTAZ) en la pestaña Transporte: buscador de paradas por nombre, calle o línea (p. ej. «603» o «Navarra»), con las líneas que sirven cada parada y los tiempos cuando el feed municipal los ofrece. Las paradas interurbanas usan id `rural-…`.
