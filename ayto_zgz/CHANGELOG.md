@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- **🚌 Explorador de transporte por línea** en la pestaña Autobús: elige **tipo** (🏙️ urbano / 🚍 interurbano del Consorcio), selecciona la **línea** en un desplegable (59 urbanas + 21 recorridos interurbanos), elige el **sentido** (ida/vuelta, por su destino) y recorre las **paradas en orden**; toca una parada para ver sus **tiempos**. Se mantiene el buscador de parada y las paradas configuradas.
+- Fuente: `linea-autobus` (líneas y paradas, con el poste real de cada parada) + `poste-autobus` (tiempos).
+
 ## 0.3.0
 
 - **🚦 Tráfico**: nueva pestaña con las incidencias en vía pública (cortes y obras que afectan a la circulación): calle, motivo, tramo, tipo y fecha de fin.

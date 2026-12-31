@@ -279,10 +279,63 @@ def sec_bus():
     return {"preconfig": [sec_tiempos(p) for p in BUS_POSTES], "horarios": TARIFAS["transporte"]}
 
 
+def _linea_ids():
+    d = fetch("/urbanismo-infraestructuras/transporte-urbano/linea-autobus", {"rows": 200})
+    ids = []
+    for u in _result(d):
+        lid = str(u).rstrip("/").split("/")[-1]
+        if lid:
+            ids.append(lid)
+    return ids
+
+
+def _linea_key(x):
+    m = re.match(r"(\d+)", x)
+    return (0, int(m.group(1)), x) if m else (1, 0, x)
+
+
+def sec_lineas():
+    """Listado de líneas de autobús, separadas en urbanas e interurbanas (Consorcio)."""
+    urb, inter = [], []
+    for lid in _linea_ids():
+        (inter if re.fullmatch(r"\d+R\d+", lid) else urb).append(lid)
+    urb.sort(key=_linea_key)
+    inter.sort(key=_linea_key)
+    return {
+        "urbano": [{"id": x, "label": x.replace("_", " ")} for x in urb],
+        "interurbano": [{"id": x, "label": re.sub(r"R(\d+)$", r" · recorrido \1", x)} for x in inter],
+        "horarios": TARIFAS["transporte"],
+    }
+
+
+def sec_linea(lid):
+    """Detalle de una línea: sentidos (ida/vuelta) con sus paradas en orden."""
+    lid = (lid or "").strip()
+    if not lid or not re.fullmatch(r"[A-Za-z0-9_]+", lid):
+        return {"error": "línea no válida"}
+    d = fetch("/urbanismo-infraestructuras/transporte-urbano/linea-autobus/%s" % lid)
+    sentidos, cur = [], []
+    for it in _result(d):
+        about = it.get("about") if isinstance(it, dict) else None
+        if not about:  # item sin parada = separador entre sentidos (o la geometría)
+            if cur:
+                sentidos.append(cur)
+                cur = []
+            continue
+        pid = str(about).rstrip("/").split("/")[-1]
+        nombre = re.sub(r"^Parada\s+", "", it.get("title") or "")
+        cur.append({"nombre": nombre, "poste": pid,
+                    "num": (it.get("description") or "").replace("Poste", "").strip()})
+    if cur:
+        sentidos.append(cur)
+    out = [{"destino": (s[-1]["nombre"] if s else ""), "paradas": s} for s in sentidos]
+    return {"id": lid, "title": d.get("title"), "sentidos": out, "horarios": TARIFAS["transporte"]}
+
+
 ROUTES = {
     "piscinas": sec_piscinas, "bizi": sec_bizi, "parkings": sec_parkings,
     "agua": sec_agua, "museos": sec_museos, "tranvia": sec_tranvia, "bus": sec_bus,
-    "trafico": sec_trafico, "aire": sec_aire,
+    "trafico": sec_trafico, "aire": sec_aire, "lineas": sec_lineas,
 }
 
 
@@ -329,6 +382,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, sec_agua_boletin(qs.get("id", [""])[0]))
             elif seg == "postes":
                 self._send(200, sec_postes(qs.get("q", [""])[0]))
+            elif seg == "linea":
+                self._send(200, sec_linea(qs.get("id", [""])[0]))
             elif seg == "tiempos":
                 self._send(200, sec_tiempos(qs.get("poste", [""])[0]))
             elif seg in ROUTES:
@@ -452,12 +507,21 @@ async function render(id){
    h+='<div class="grid">'+d.paradas.map(p=>{const ds=p.destinos.length?p.destinos.map(x=>`<div class="row"><span>${esc(x.linea)} · ${esc(x.destino)}</span><span class="min">${x.min===0?'Ahora':esc(x.min)+' min'}</span></div>`).join(''):'<div class="mut">Sin datos</div>';return `<div class="c" data-n="${esc(p.nombre)}"><div class="t">${esc(p.nombre)}</div>${ds}</div>`;}).join('')+'</div>';
    el.innerHTML=h;
   }else if(id==='bus'){
-   let h=head('Autobús urbano e interurbano','Fuente: Ayuntamiento de Zaragoza · Datos Abiertos (poste-autobus). El tiempo real municipal es intermitente; los interurbanos (Consorcio/CTAZ) no publican tiempo real.',d.horarios);
-   h+='<div class="c" style="margin-bottom:10px">🚌 <b>Interurbanos (Consorcio/CTAZ):</b> busca tu parada (p. ej. «Navarra» o «603»). Las interurbanas aparecen como <code>rural-…</code>. Horarios oficiales en el <a href="'+d.horarios+'" target="_blank" rel="noopener">Consorcio</a>.</div>';
-   h+='<input class="search" id="q-bus" placeholder="Buscar parada por nombre, calle o línea (ej: 603, Navarra)…" onkeydown="if(event.key===\'Enter\')buscarPostes()">';
+   const L=await API('lineas');
+   let h=head('Autobús urbano e interurbano','Fuente: datos abiertos · linea-autobus (líneas y paradas) + poste-autobus (tiempos). Elige tipo y línea, luego el sentido y una parada.',L.horarios);
+   h+=`<div class="c" style="margin-bottom:12px"><div class="t">🚌 Explorar por línea</div>
+    <div style="display:flex;gap:6px;margin:8px 0;flex-wrap:wrap">
+     <button class="tab on" id="bt-urbano" onclick="setTipo('urbano')">🏙️ Urbano</button>
+     <button class="tab" id="bt-interurbano" onclick="setTipo('interurbano')">🚍 Interurbano (Consorcio)</button>
+    </div>
+    <select class="search" id="lin-sel" onchange="loadLinea(this.value)"><option value="">Elige una línea…</option></select>
+    <div id="lin-det" style="margin-top:10px"></div></div>`;
+   h+='<div class="t" style="margin:6px 0">🔎 O busca una parada por nombre, calle o línea</div>';
+   h+='<input class="search" id="q-bus" placeholder="Ej.: 603, Navarra, Echegaray…" onkeydown="if(event.key===\'Enter\')buscarPostes()">';
    if(d.preconfig && d.preconfig.length){h+='<div class="src" style="margin:6px 0">Paradas configuradas</div><div class="grid">'+d.preconfig.map(tiemposCard).join('')+'</div>';}
    h+='<div id="bus-res"></div>';
    el.innerHTML=h;
+   window.__lineas=L; setTipo('urbano');
   }
  }catch(e){el.innerHTML='<div class="warn">Error cargando datos: '+esc(e.message)+'</div>';}
 }
@@ -476,6 +540,32 @@ async function aguaMuestra(id,card){
  let h='';
  d.grupos.forEach(g=>{h+='<div class="src" style="margin:8px 0 2px">'+esc(g.grupo)+'</div>';h+=g.params.map(p=>`<div class="row"><span>${esc(p.nombre)}</span><span class="min">${esc(p.valor)} ${esc(p.unidad||'')}</span></div>`+(p.limite?`<div class="mut" style="margin:-4px 0 2px;text-align:right">límite: ${esc(p.limite)}</div>`:'')).join('');});
  box.innerHTML=h;
+}
+function setTipo(t){
+ window.__tipo=t;
+ const bu=document.getElementById('bt-urbano'),bi=document.getElementById('bt-interurbano');
+ if(bu)bu.classList.toggle('on',t==='urbano');if(bi)bi.classList.toggle('on',t==='interurbano');
+ const sel=document.getElementById('lin-sel');const arr=(window.__lineas||{})[t]||[];
+ sel.innerHTML='<option value="">Elige una línea… ('+arr.length+')</option>'+arr.map(l=>`<option value="${esc(l.id)}">Línea ${esc(l.label)}</option>`).join('');
+ document.getElementById('lin-det').innerHTML='';
+}
+async function loadLinea(id){
+ const det=document.getElementById('lin-det');
+ if(!id){det.innerHTML='';return;}
+ det.innerHTML='<div class="loading">Cargando línea…</div>';
+ const d=await API('linea?id='+encodeURIComponent(id));
+ if(d.error||!d.sentidos||!d.sentidos.length){det.innerHTML='<div class="mut">Sin datos de paradas para esta línea.</div>';return;}
+ window.__linea=d;
+ const tabs=d.sentidos.map((s,i)=>`<button class="tab${i===0?' on':''}" id="sen-${i}" onclick="showSentido(${i})">→ ${esc(s.destino)}</button>`).join(' ');
+ det.innerHTML=`<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">${tabs}</div><div id="sen-det"></div>`;
+ showSentido(0);
+}
+function showSentido(i){
+ const d=window.__linea;if(!d)return;
+ d.sentidos.forEach((_,j)=>{const b=document.getElementById('sen-'+j);if(b)b.classList.toggle('on',i===j);});
+ const s=d.sentidos[i];
+ document.getElementById('sen-det').innerHTML='<div class="mut" style="margin:4px 0 8px">'+s.paradas.length+' paradas · toca una para ver los tiempos</div>'+
+  s.paradas.map((p,n)=>`<div class="c" style="cursor:pointer;margin:6px 0" onclick="verTiempos('${esc(p.poste)}',this)"><div class="t">${n+1}. ${esc(p.nombre||('Poste '+p.num))}</div><span class="mut">Poste ${esc(p.num||p.poste)}</span> <span class="mut" style="color:var(--acc)">· ver tiempos ▾</span></div>`).join('');
 }
 function busLineas(t){return (t.lineas||[]).length?`<div class="mut">Líneas: ${t.lineas.map(esc).join(', ')}</div>`:'';}
 function busBody(t){return (t.buses&&t.buses.length)?t.buses.map(b=>`<div class="row"><span>${esc(b.linea)} · ${esc(b.destino)}</span><span class="min">${esc(b.tiempo)}</span></div>`).join(''):`<div class="mut">Sin tiempo real ahora. <a href="${t.horarios||'#'}" target="_blank" rel="noopener">Horarios →</a></div>`;}

@@ -14,7 +14,7 @@ Panel para Home Assistant (ingress) que reúne en pestañas los datos de la ciud
 | 💧 **Calidad del agua** | Apta/no apta por depósito y red; **toca un depósito** para ver los valores de la muestra (E. coli, cloro, pH, trihalometanos…) con su límite legal *(agua de consumo, no de piscinas)* | ✅ | — |
 | 🏛️ **Museos** | Catálogo con horario y precio por ficha | — | 💶 |
 | 🚊 **Tranvía** | Próximos tranvías por parada (min) | ✅ | 💶 |
-| 🚌 **Autobús (urbano + interurbano)** | Buscador de paradas (nombre/calle/línea), líneas que sirven cada parada y tiempos cuando los hay. Interurbanos del Consorcio/CTAZ (postes `rural-…`) | ⚠️ tiempo real intermitente | 💶 |
+| 🚌 **Autobús (urbano + interurbano)** | **Explorador por línea**: tipo (urbano/interurbano) → línea → sentido (ida/vuelta) → paradas en orden → tiempos. Además, buscador de paradas por nombre/calle/línea. Interurbanos del Consorcio/CTAZ | ⚠️ tiempo real intermitente | 💶 |
 | 🚦 **Tráfico** | Incidencias en vía pública (cortes y obras): calle, motivo, tramo y fecha de fin | ✅ | — |
 | 🌫️ **Calidad del aire** | 8 estaciones con sus últimos valores diarios (NO₂, O₃, PM10, PM2.5, NO, SO₂, CO…) en µg/m³ | ✅ (media diaria, con ligero retardo) | — |
 
