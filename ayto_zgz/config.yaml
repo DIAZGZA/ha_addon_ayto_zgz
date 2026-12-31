@@ -1,5 +1,5 @@
 name: "Ayto Zaragoza"
-version: "0.7.0"
+version: "0.8.0"
 slug: "ayto_zgz"
 description: "Datos abiertos del Ayuntamiento de Zaragoza en Home Assistant: piscinas, movilidad (Bizi, aparcamientos, tráfico), calidad del agua, museos y transporte público (tranvía y bus)."
 url: "https://github.com/DIAZGZA/ha_addon_ayto_zgz"

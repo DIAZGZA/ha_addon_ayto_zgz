@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0
+
+- **⏱️ Hora estimada de paso por parada** en las líneas interurbanas: al elegir un sentido, toca una salida de cabecera y el panel calcula la **hora aproximada en cada parada**, repartida por la **distancia** entre paradas (coordenadas oficiales) y anclada a la **duración real del trayecto** (origen→destino del sistema del Consorcio). Se indica "~HH:MM · en N min" por parada.
+- Las próximas salidas son ahora seleccionables (se marca la de referencia).
+- Es una **estimación** (reparto por distancia sobre el horario programado), no tiempo real.
+
 ## 0.7.0
 
 - **🚍 Interurbano desde el sistema del Consorcio (CTAZ)**: el explorador de líneas interurbanas ahora usa la API del Consorcio, con el **recorrido oficial completo de paradas en orden** (nombre y código) y el **horario programado real** (próximas salidas de cabecera por sentido). Arregla las paradas que faltaban en la 603 (ahora 22/24) y añade el resto de líneas metropolitanas con datos (410, 501, 510, 602, 603, 610).

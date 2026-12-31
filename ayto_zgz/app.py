@@ -3,6 +3,7 @@
 import datetime
 import html
 import json
+import math
 import os
 import re
 import time
@@ -348,6 +349,71 @@ def _ctaz_proximas(dep_times, n=6):
     return [{"hora": "%02d:%02d" % (m // 60, m % 60), "en": d} for d, m in prox[:n]]
 
 
+def _haversine_km(a, b):
+    r = 6371.0
+    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(h))
+
+
+_OD = {}  # caché de ids de origen/destino del CTAZ
+
+
+def _ctaz_origin_id(name):
+    if "orig" not in _OD:
+        _OD["orig"] = {(o.get("origin") or "").strip().lower(): o.get("id")
+                       for o in (_ctaz("/origins/").get("origins") or [])}
+    return _OD["orig"].get((name or "").strip().lower())
+
+
+def _ctaz_dest_id(oid, name):
+    key = "dest_%s" % oid
+    if key not in _OD:
+        _OD[key] = {(d.get("destination") or "").strip().lower(): d.get("id")
+                    for d in (_ctaz("/destinations/%s/" % oid).get("destinations") or [])}
+    return _OD[key].get((name or "").strip().lower())
+
+
+def _hms_min(s):
+    return int(s[:2]) * 60 + int(s[3:5]) + (int(s[6:8]) / 60.0 if len(s) >= 8 else 0)
+
+
+def _ctaz_duracion_min(cid, isr, desde, hasta):
+    """Duración real de un trayecto (min) vía arrival_ori_des (origen→destino), o None."""
+    oid = _ctaz_origin_id(desde)
+    did = _ctaz_dest_id(oid, hasta) if oid else None
+    if not oid or not did:
+        return None
+    for a in (_ctaz("/arrival_ori_des/%s/%s/" % (oid, did)).get("arrival_ori_des") or []):
+        if str(a.get("id")) == str(cid) and str(a.get("direction")) == str(isr):
+            try:
+                om, dm = _hms_min(a.get("origen", "")), _hms_min(a.get("destino", ""))
+                return (dm + 1440 if dm < om else dm) - om
+            except Exception:  # noqa: BLE001
+                return None
+    return None
+
+
+def _ctaz_offsets(best, cid, isr, desde, hasta):
+    """Minutos estimados de paso en cada parada, por distancia y duración real del trayecto."""
+    coords = []
+    for s in best:
+        try:
+            coords.append((float(s.get("latitud")), float(s.get("longitud"))))
+        except Exception:  # noqa: BLE001
+            coords.append(None)
+    cum = [0.0] * len(coords)
+    for i in range(1, len(coords)):
+        cum[i] = cum[i - 1] + (_haversine_km(coords[i - 1], coords[i])
+                               if coords[i] and coords[i - 1] else 0.0)
+    total = cum[-1] if cum else 0.0
+    dur = _ctaz_duracion_min(cid, isr, desde, hasta)
+    if not dur or dur <= 0:
+        dur = total / 20.0 * 60.0 if total else 0.0  # ~20 km/h de reserva
+    offs = [int(round(cum[i] / total * dur)) if total else 0 for i in range(len(coords))]
+    return offs, int(round(dur))
+
+
 def sec_ctaz_linea(cid):
     """Detalle de una línea del Consorcio: sentidos con paradas en orden + horario programado."""
     info = next((x for x in _ctaz_lineas_raw() if x.get("id") == cid), None)
@@ -367,13 +433,15 @@ def sec_ctaz_linea(cid):
                 best = s
         if not deps and not best:
             continue
+        offs, dur = _ctaz_offsets(best, cid, isr, desde, hasta)
         paradas = [{"nombre": s.get("name"), "num": s.get("code"), "poste": s.get("code"),
-                    "lat": s.get("latitud"), "lon": s.get("longitud")} for s in best]
+                    "lat": s.get("latitud"), "lon": s.get("longitud"),
+                    "off": offs[i] if i < len(offs) else 0} for i, s in enumerate(best)]
         dep_times = [a.get("depttime", "") for a in deps]
         sentidos.append({
             "destino": hasta or (paradas[-1]["nombre"] if paradas else ""),
             "titulo": "%s → %s" % (desde or "", hasta or ""),
-            "paradas": paradas, "proximas": _ctaz_proximas(dep_times),
+            "paradas": paradas, "proximas": _ctaz_proximas(dep_times), "duracion": dur,
             "primera": (min(dep_times)[:5] if dep_times else ""),
             "ultima": (max(dep_times)[:5] if dep_times else ""),
             "salidas": len(deps),
@@ -730,15 +798,30 @@ function ctazCard(d){
  const pdf=d.pdf?`<div style="margin-top:8px"><a class="fee" href="${esc(d.pdf)}" target="_blank" rel="noopener">📄 Horario oficial PDF (CTAZ)</a></div>`:'';
  return `<div class="c" style="margin-bottom:10px;border-color:var(--gold)"><div class="t">🕒 ${esc(d.title)}</div><div class="mut" style="margin-bottom:6px">${esc(d.nota)}</div>${pdf}</div>`;
 }
+function hhmmAdd(hhmm,add){let p=hhmm.split(':').map(Number);let t=(p[0]*60+p[1]+add)%1440;if(t<0)t+=1440;return ('0'+Math.floor(t/60)).slice(-2)+':'+('0'+(t%60)).slice(-2);}
+function setRef(k){window.__refIdx=k;showSentido(window.__sen);}
 function showSentido(i){
  const d=window.__linea;if(!d)return;
+ if(window.__sen!==i)window.__refIdx=0;
+ window.__sen=i;
  d.sentidos.forEach((_,j)=>{const b=document.getElementById('sen-'+j);if(b)b.classList.toggle('on',i===j);});
- const s=d.sentidos[i];const iu=window.__tipo==='interurbano';
+ const s=d.sentidos[i];const iu=window.__tipo==='interurbano';const clickable=!iu&&!d.ctaz;
+ const hasP=s.proximas&&s.proximas.length;
+ let refIdx=window.__refIdx||0;if(refIdx>=(hasP?s.proximas.length:0))refIdx=0;
+ const ref=hasP?s.proximas[refIdx]:null;
  let prox='';
- if(s.proximas&&s.proximas.length){prox='<div class="src" style="margin:6px 0 2px">🚍 Próximas salidas de cabecera'+(s.primera?' ('+esc(s.primera)+'–'+esc(s.ultima)+', '+s.salidas+'/día)':'')+'</div>'+s.proximas.map(p=>`<div class="row"><span>${esc(p.hora)}</span><span class="min">${p.en===0?'ahora':'en '+p.en+' min'}</span></div>`).join('')+'<div class="mut" style="margin:2px 0 8px">Horario programado (no es tiempo real).</div>';}
- const clickable=!iu&&!d.ctaz;
- document.getElementById('sen-det').innerHTML=prox+'<div class="mut" style="margin:4px 0 8px">'+s.paradas.length+' paradas'+(clickable?' · toca una para ver los tiempos':(d.ctaz?' · recorrido oficial del Consorcio':' · interurbano: sin tiempo real público'))+'</div>'+
-  s.paradas.map((p,n)=>{const clk=clickable?` style="cursor:pointer" onclick="verTiempos('${esc(p.poste)}',this)"`:'';const hint=clickable?' <span class="mut" style="color:var(--acc)">· ver tiempos ▾</span>':'';return `<div class="c" style="margin:6px 0"${clk}><div class="t">${n+1}. ${esc(p.nombre||('Poste '+p.num))}</div><span class="mut">${p.num?('Parada '+esc(p.num)):('Poste '+esc(p.poste))}</span>${hint}</div>`;}).join('');
+ if(hasP){prox='<div class="src" style="margin:6px 0 2px">🚍 Próximas salidas de cabecera'+(s.primera?' ('+esc(s.primera)+'–'+esc(s.ultima)+', '+s.salidas+'/día)':'')+'</div>'+
+  s.proximas.map((p,k)=>`<div class="row" style="cursor:pointer${k===refIdx?';color:var(--gold)':''}" onclick="setRef(${k})"><span>${k===refIdx?'▶ ':''}${esc(p.hora)}</span><span class="min">${p.en===0?'ahora':'en '+p.en+' min'}</span></div>`).join('')+
+  '<div class="mut" style="margin:2px 0 8px">Horario programado (no es tiempo real). Toca una salida para ver la hora estimada de paso por parada'+(s.duracion?' (trayecto ~'+s.duracion+' min)':'')+'.</div>';}
+ const head='<div class="mut" style="margin:4px 0 8px">'+s.paradas.length+' paradas'+(clickable?' · toca una para ver los tiempos':(d.ctaz?(ref?' · horas estimadas desde la salida de las '+esc(ref.hora):' · recorrido oficial del Consorcio'):' · interurbano: sin tiempo real público'))+'</div>';
+ const body=s.paradas.map((p,n)=>{
+  const clk=clickable?` style="cursor:pointer" onclick="verTiempos('${esc(p.poste)}',this)"`:'';
+  const hint=clickable?' <span class="mut" style="color:var(--acc)">· ver tiempos ▾</span>':'';
+  let est='';
+  if(ref&&p.off!=null){const en=ref.en+p.off;est=`<span class="min">~${hhmmAdd(ref.hora,p.off)} · ${en<=0?'ahora':'en '+en+' min'}</span>`;}
+  return `<div class="c" style="margin:6px 0"${clk}><div class="t">${n+1}. ${esc(p.nombre||('Poste '+p.num))}</div><span class="mut">${p.num?('Parada '+esc(p.num)):('Poste '+esc(p.poste))}</span>${hint}${est}</div>`;
+ }).join('');
+ document.getElementById('sen-det').innerHTML=prox+head+body;
 }
 function busLineas(t){return (t.lineas||[]).length?`<div class="mut">Líneas: ${t.lineas.map(esc).join(', ')}</div>`:'';}
 function busBody(t){return (t.buses&&t.buses.length)?t.buses.map(b=>`<div class="row"><span>${esc(b.linea)} · ${esc(b.destino)}</span><span class="min">${esc(b.tiempo)}</span></div>`).join(''):`<div class="mut">Sin tiempo real ahora. <a href="${t.horarios||'#'}" target="_blank" rel="noopener">Horarios →</a></div>`;}
