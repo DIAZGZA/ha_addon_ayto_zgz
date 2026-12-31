@@ -366,6 +366,11 @@ def sec_horario(linea):
     h = HORARIOS.get(base)
     if not h:
         return {"disponible": False}
+    nota_def = ("Horario oficial en el PDF del Consorcio (programado, no es tiempo real). "
+                "Las próximas salidas calculadas están disponibles por ahora en la línea 603.")
+    if not h.get("servicio"):
+        return {"disponible": True, "nombre": h["nombre"], "operador": h.get("operador"),
+                "pdf": h.get("pdf"), "nota": h.get("nota", nota_def), "dia": "", "sentidos": []}
     now = datetime.datetime.now()
     dia = "LV" if now.weekday() < 5 else ("SAB" if now.weekday() == 5 else "DOMF")
     dia_txt = {"LV": "Lunes a viernes", "SAB": "Sábados", "DOMF": "Domingos y festivos"}[dia]
@@ -388,7 +393,7 @@ def sec_horario(linea):
                          for d, m, ln in prox[:5]],
         })
     return {"disponible": True, "nombre": h["nombre"], "operador": h.get("operador"),
-            "pdf": h["pdf"], "nota": h["nota"], "dia": dia_txt, "sentidos": sal}
+            "pdf": h.get("pdf"), "nota": h.get("nota", nota_def), "dia": dia_txt, "sentidos": sal}
 
 
 ROUTES = {
@@ -624,9 +629,12 @@ async function loadLinea(id){
  showSentido(0);
 }
 function horarioCard(H){
- const dir=H.sentidos.map(s=>`<div class="c" style="margin:6px 0"><div class="t">${esc(s.titulo)}</div><div class="mut" style="margin-bottom:4px">Salidas desde <b>${esc(s.cabecera)}</b> · cada ~${s.cada} min (${esc(s.primera)}–${esc(s.ultima)})</div>`+
-  (s.proximas&&s.proximas.length?s.proximas.map(p=>`<div class="row"><span>${p.linea==='613'?'🔵 613':'🟢 603'} · ${esc(p.hora)}</span><span class="min">${p.en===0?'ahora':'en '+p.en+' min'}</span></div>`).join(''):'<div class="mut">Sin más salidas hoy</div>')+'</div>').join('');
- return `<div class="c" style="margin-bottom:10px;border-color:var(--gold)"><div class="t">🕒 Horarios programados — ${esc(H.dia)}</div><div class="mut" style="margin-bottom:8px">${esc(H.nota)}</div>${dir}<div style="margin-top:8px"><a class="fee" href="${esc(H.pdf)}" target="_blank" rel="noopener">📄 PDF oficial (${esc(H.operador||'')})</a></div></div>`;
+ const hasSal=H.sentidos&&H.sentidos.length;
+ const dir=hasSal?H.sentidos.map(s=>`<div class="c" style="margin:6px 0"><div class="t">${esc(s.titulo)}</div><div class="mut" style="margin-bottom:4px">Salidas desde <b>${esc(s.cabecera)}</b> · cada ~${s.cada} min (${esc(s.primera)}–${esc(s.ultima)})</div>`+
+  (s.proximas&&s.proximas.length?s.proximas.map(p=>`<div class="row"><span>${p.linea==='613'?'🔵 613':'🟢 603'} · ${esc(p.hora)}</span><span class="min">${p.en===0?'ahora':'en '+p.en+' min'}</span></div>`).join(''):'<div class="mut">Sin más salidas hoy</div>')+'</div>').join(''):'';
+ const titulo=hasSal?('🕒 Horarios programados — '+esc(H.dia)):('🕒 Horario oficial · '+esc(H.nombre||''));
+ const pdf=H.pdf?`<div style="margin-top:8px"><a class="fee" href="${esc(H.pdf)}" target="_blank" rel="noopener">📄 Horario oficial PDF (${esc(H.operador||'CTAZ')})</a></div>`:'';
+ return `<div class="c" style="margin-bottom:10px;border-color:var(--gold)"><div class="t">${titulo}</div><div class="mut" style="margin-bottom:8px">${esc(H.nota)}</div>${dir}${pdf}</div>`;
 }
 function showSentido(i){
  const d=window.__linea;if(!d)return;

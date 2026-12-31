@@ -22,5 +22,40 @@
         "vuelta": {"primera": "07:45", "ultima": "23:45", "cada": 30, "b613": ["08:25", "14:35", "20:45"]}
       }
     }
+  },
+  "101": {
+    "nombre": "101 / 101B · Zaragoza – Ciudad del Transporte – El Zorongo",
+    "operador": "Consorcio (CTAZ)",
+    "pdf": "https://www.ctaz.es/wp-content/uploads/2025/05/101_2026_V1.pdf"
+  },
+  "102": {
+    "nombre": "102 / 103 · Zaragoza – Parque Goya / San Juan de Mozarrifar",
+    "operador": "Consorcio (CTAZ)",
+    "pdf": "https://www.ctaz.es/wp-content/uploads/2025/05/102_103_2026_V2-7.pdf"
+  },
+  "201": {
+    "nombre": "201 · interurbana (CTAZ)",
+    "operador": "Consorcio (CTAZ)",
+    "pdf": "https://www.ctaz.es/wp-content/uploads/2025/05/201_2026_V5.pdf"
+  },
+  "501": {
+    "nombre": "501 · interurbana (CTAZ)",
+    "operador": "Consorcio (CTAZ)",
+    "pdf": "https://www.ctaz.es/wp-content/uploads/2025/05/L501_20251_v2.pdf"
+  },
+  "601": {
+    "nombre": "601 · interurbana (CTAZ)",
+    "operador": "Consorcio (CTAZ)",
+    "pdf": "https://www.ctaz.es/wp-content/uploads/2025/05/ZAR_C18_601_Diptico_231126.pdf"
+  },
+  "602": {
+    "nombre": "602 / 612 · interurbana (CTAZ)",
+    "operador": "Consorcio (CTAZ)",
+    "pdf": "https://www.ctaz.es/wp-content/uploads/2026/06/ZAR-C19_602-612-612B_Triptico_TRZ_121126-2.pdf"
+  },
+  "604": {
+    "nombre": "604 · interurbana (CTAZ)",
+    "operador": "Consorcio (CTAZ)",
+    "pdf": "https://www.ctaz.es/wp-content/uploads/2025/05/ZAR_C19_604_Diseno-Antiguo_Triptico_231126.pdf"
   }
 }

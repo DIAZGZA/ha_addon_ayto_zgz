@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- **🕒 Todas las líneas interurbanas con su horario oficial**: al elegir cualquier interurbana (101, 102/103, 201, 501, 601, 602/612, 603/613, 604) el panel muestra su tarjeta de horario con enlace al **PDF oficial del Consorcio (CTAZ)**.
+- Verificado que **no existe GTFS ni API pública del metropolitano** (el NAP del Ministerio solo publica el urbano, el tranvía y los regionales largos de Aragón; las líneas 60x solo están en PDF). Por eso el horario de las interurbanas se apoya en el PDF oficial.
+- La **603/613** mantiene, además del PDF, las **próximas salidas calculadas** por sentido y tipo de día. El resto de líneas puede añadir ese cálculo bajo petición.
+
 ## 0.5.0
 
 - **🕒 Horarios programados de interurbanos** en el explorador de línea: como el Consorcio (CTAZ) **no publica API de tiempo real** (solo su app y PDFs), al elegir una línea interurbana se muestran las **próximas salidas programadas** por sentido (desde cabecera), con el tipo de día (laborables/sábados/domingos y festivos), la frecuencia y enlace al **PDF oficial**. Primera línea cargada: **603/613 (Zaragoza–Casetas–Sobradiel)**.
