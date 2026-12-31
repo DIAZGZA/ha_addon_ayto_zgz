@@ -1,0 +1,407 @@
+#!/usr/bin/env python3
+"""Ayto Zaragoza (NO OFICIAL) — panel de datos abiertos del Ayuntamiento para Home Assistant."""
+import json
+import os
+import re
+import time
+import urllib.request
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = int(os.environ.get("WEB_PORT", "8099"))
+CACHE_TTL = int(os.environ.get("CACHE_SEGUNDOS", "90"))
+_raw_postes = (os.environ.get("BUS_POSTES", "") or os.environ.get("BUS_POSTE", "") or "")
+BUS_POSTES = [p.strip() for p in _raw_postes.replace(";", ",").split(",") if p.strip()]
+BASE = "https://www.zaragoza.es/sede/servicio"
+BASE_RT = "https://www.zaragoza.es/api/recurso/urbanismo-infraestructuras/transporte-urbano"
+UA = "HomeAssistant-AytoZGZ/0.1 (+no-oficial)"
+
+# Atribución obligatoria (condiciones de reutilización): texto, no el escudo oficial.
+ATRIB_TXT = "Fuente: Ayuntamiento de Zaragoza — Datos Abiertos"
+ATRIB_URL = "https://www.zaragoza.es/sede/portal/datos-abiertos/"
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+# ---- enlaces oficiales de tarifas (no se inventan importes; se enlaza la fuente) ----
+TARIFAS = {
+    "piscinas": "https://www.zaragoza.es/sede/portal/deporte/piscinas/",
+    "bizi": "https://www.zaragoza.es/sede/servicio/bizi/",
+    "parkings": "https://www.zaragoza.es/ciudad/viapublica/movilidad/aparcamientos/",
+    "museos": "https://www.zaragoza.es/ciudad/museos/",
+    "transporte": "https://www.consorciozaragoza.es/content/tarifas",
+}
+
+_cache = {}
+
+
+def _get(url):
+    """GET JSON de una URL completa (servidor, evita CORS) con caché TTL."""
+    now = time.time()
+    hit = _cache.get(url)
+    if hit and now - hit[0] < CACHE_TTL:
+        return hit[1]
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception as err:  # noqa: BLE001
+        data = {"_error": str(err)}
+    _cache[url] = (now, data)
+    return data
+
+
+def fetch(path, params=None):
+    """GET JSON de zaragoza.es (/sede/servicio)."""
+    url = BASE + path + ".json"
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    return _get(url)
+
+
+def _result(d):
+    return d.get("result", []) if isinstance(d, dict) else []
+
+
+# ---------------- secciones ----------------
+def sec_piscinas():
+    d = fetch("/equipamiento/aforo", {"rows": 200})
+    piscinas = []
+    for e in _result(d):
+        libres = maxi = None
+        for h in (e.get("horario") or []):
+            if h.get("remainingCapacity") is not None:
+                libres = h.get("remainingCapacity")
+                maxi = h.get("maximumCapacity")
+                break
+        piscinas.append({"nombre": e.get("title"), "libres": libres, "max": maxi})
+    return {"piscinas": piscinas, "temporada": bool(piscinas), "tarifas": TARIFAS["piscinas"]}
+
+
+def sec_bizi():
+    d = fetch("/urbanismo-infraestructuras/estacion-bicicleta", {"rows": 300})
+    est = []
+    for e in _result(d):
+        est.append({
+            "nombre": e.get("title"),
+            "bicis": e.get("bicisDisponibles"),
+            "anclajes": e.get("anclajesDisponibles"),
+            "operativa": e.get("estado") == "IN_SERVICE",
+        })
+    est.sort(key=lambda x: (x["nombre"] or ""))
+    return {"estaciones": est, "tarifas": TARIFAS["bizi"]}
+
+
+def sec_parkings():
+    d = fetch("/urbanismo-infraestructuras/equipamiento/aparcamiento-publico", {"rows": 100})
+    ap = []
+    for e in _result(d):
+        ap.append({"nombre": e.get("title"), "dir": e.get("description"), "horario": e.get("horario")})
+    return {"aparcamientos": ap, "tarifas": TARIFAS["parkings"]}
+
+
+def sec_agua():
+    d = fetch("/calidad-agua", {"rows": 100})
+    dep = []
+    for e in _result(d):
+        lr = e.get("lastResult") or {}
+        dep.append({"nombre": e.get("title"), "estado": lr.get("result"), "fecha": (lr.get("creationDate") or "")[:10]})
+    dep.sort(key=lambda x: (x["nombre"] or ""))
+    return {"depositos": dep}
+
+
+def sec_museos():
+    d = fetch("/monumento", {"rows": 300, "fl": "id,title,address"})
+    ms = [{"id": e.get("id"), "nombre": e.get("title"), "dir": e.get("address")} for e in _result(d)]
+    ms.sort(key=lambda x: (x["nombre"] or ""))
+    return {"museos": ms, "tarifas": TARIFAS["museos"]}
+
+
+def sec_museo(mid):
+    d = fetch("/monumento/%s" % mid)
+    return {
+        "nombre": d.get("title"),
+        "precio": d.get("price"),
+        "horario": d.get("horario"),
+        "visita": d.get("visita"),
+        "descripcion": d.get("description"),
+        "web": d.get("uri"),
+    }
+
+
+def sec_tranvia():
+    d = fetch("/urbanismo-infraestructuras/transporte-urbano/parada-tranvia", {"rows": 60})
+    par = []
+    for e in _result(d):
+        dest = [{"linea": x.get("linea"), "destino": x.get("destino"), "min": x.get("minutos")}
+                for x in (e.get("destinos") or [])]
+        par.append({"nombre": e.get("title"), "destinos": dest})
+    par.sort(key=lambda x: (x["nombre"] or ""))
+    return {"paradas": par, "tarifas": TARIFAS["transporte"]}
+
+
+def _lineas_de(title):
+    """Extrae las líneas listadas en el título del poste ('… Líneas: 603, 604')."""
+    m = re.search(r"[Ll][ií]neas?:\s*(.+)$", title or "")
+    return [x.strip() for x in m.group(1).split(",") if x.strip()] if m else []
+
+
+def _poste_list():
+    d = fetch("/urbanismo-infraestructuras/transporte-urbano/poste-autobus", {"rows": 2000, "fl": "id,title"})
+    return _result(d)
+
+
+def sec_postes(q):
+    """Busca paradas de autobús por nombre, calle o número de línea."""
+    q = (q or "").strip().lower()
+    out = []
+    for e in _poste_list():
+        t = e.get("title") or ""
+        if q and q not in t.lower():
+            continue
+        pid = str(e.get("id") or "")
+        out.append({"id": pid, "nombre": t, "lineas": _lineas_de(t),
+                    "interurbano": pid.startswith("rural")})
+        if len(out) >= 60:
+            break
+    return {"postes": out, "nota": "Las paradas interurbanas (Consorcio/CTAZ) usan id 'rural-…'."}
+
+
+def sec_tiempos(poste):
+    """Tiempos de una parada por su id. Para interurbanos el feed suele ir vacío."""
+    poste = (poste or "").strip()
+    if not poste:
+        return {"error": "sin poste"}
+    ids = [poste] if "-" in poste else ["rural-" + poste, "tuzsa-" + poste]
+    title = None
+    destinos = []
+    chosen = poste
+    for pid in ids:
+        d = _get(BASE_RT + "/poste/" + urllib.parse.quote(pid) + ".json")
+        if isinstance(d, dict) and not d.get("error") and not d.get("_error"):
+            title = d.get("title") or title
+            chosen = pid
+            if d.get("destinos"):
+                destinos = d["destinos"]
+                break
+    buses = [{"linea": x.get("linea"), "destino": x.get("destino"),
+              "tiempo": x.get("minutos", x.get("primero"))} for x in destinos]
+    return {
+        "poste": chosen, "nombre": title, "lineas": _lineas_de(title),
+        "buses": buses, "interurbano": str(chosen).startswith("rural"),
+        "horarios": TARIFAS["transporte"],
+    }
+
+
+def sec_bus():
+    """Paradas preconfiguradas (opción bus_postes)."""
+    return {"preconfig": [sec_tiempos(p) for p in BUS_POSTES], "horarios": TARIFAS["transporte"]}
+
+
+ROUTES = {
+    "piscinas": sec_piscinas, "bizi": sec_bizi, "parkings": sec_parkings,
+    "agua": sec_agua, "museos": sec_museos, "tranvia": sec_tranvia, "bus": sec_bus,
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, body, ctype="application/json; charset=utf-8"):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        elif isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _file(self, name, ctype):
+        p = os.path.join(HERE, name)
+        if not os.path.exists(p):
+            self._send(404, b"not found", "text/plain")
+            return
+        with open(p, "rb") as f:
+            self._send(200, f.read(), ctype)
+
+    def do_GET(self):
+        path = urllib.parse.urlparse(self.path).path
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        # normaliza prefijo ingress
+        tail = path.rstrip("/").split("/")
+        last = tail[-1] if tail else ""
+        if path in ("/", "") or last in ("", "index.html"):
+            self._send(200, PANEL, "text/html; charset=utf-8")
+        elif last == "logo.png":
+            self._file("logo.png", "image/png")
+        elif last == "icon.png":
+            self._file("icon.png", "image/png")
+        elif "/api/" in path:
+            seg = path.split("/api/", 1)[1].strip("/")
+            if seg == "museo":
+                self._send(200, sec_museo(qs.get("id", [""])[0]))
+            elif seg == "postes":
+                self._send(200, sec_postes(qs.get("q", [""])[0]))
+            elif seg == "tiempos":
+                self._send(200, sec_tiempos(qs.get("poste", [""])[0]))
+            elif seg in ROUTES:
+                self._send(200, ROUTES[seg]())
+            else:
+                self._send(404, {"error": "sección desconocida"})
+        else:
+            self._send(200, PANEL, "text/html; charset=utf-8")
+
+
+PANEL = r"""<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ayto Zaragoza (no oficial)</title>
+<style>
+:root{--bg:#0f1830;--card:#17223f;--line:#263252;--txt:#e8edf7;--sub:#93a0bd;--acc:#4aa3ff;--gold:#f2a900;--red:#c8102e;--ok:#36c76a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
+.banner{width:100%;max-width:1100px;display:block;margin:14px auto 4px}
+.wrap{max-width:1100px;margin:0 auto;padding:10px 14px 40px}
+.warn{background:#3a1116;border:1px solid var(--red);color:#ffd7dc;padding:8px 12px;border-radius:10px;margin:8px 0 14px;font-size:13px}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 16px}
+.tab{background:var(--card);border:1px solid var(--line);color:var(--sub);padding:8px 14px;border-radius:999px;cursor:pointer;font-weight:600}
+.tab.on{background:var(--acc);color:#04111f;border-color:var(--acc)}
+.panel{display:none}.panel.on{display:block}
+.head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+.h2{font-size:20px;font-weight:700;margin:0}
+.src{color:var(--sub);font-size:12px}
+.fee{background:var(--gold);color:#2a1d00;padding:4px 10px;border-radius:999px;font-weight:700;font-size:12px;text-decoration:none}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.c{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+.c .t{font-weight:700;margin-bottom:6px}
+.big{font-size:26px;font-weight:800}
+.mut{color:var(--sub);font-size:13px}
+.pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700}
+.pok{background:#11351f;color:var(--ok)}.pbad{background:#3a1116;color:#ff8a98}
+.row{display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding:6px 0}
+.row:first-child{border-top:0}
+input.search{width:100%;background:#0c1427;border:1px solid var(--line);color:var(--txt);padding:9px 12px;border-radius:10px;margin-bottom:10px}
+.loading{color:var(--sub);padding:20px 0}
+a{color:var(--acc)}
+.min{font-weight:800;color:var(--gold)}
+.attrib{color:var(--sub);font-size:12px;text-align:center;margin-top:26px;border-top:1px solid var(--line);padding-top:14px}
+.det .row{border-top:1px solid var(--line)}
+</style></head>
+<body>
+<img class="banner" src="logo.png" alt="Ayto Zaragoza (no oficial)">
+<div class="wrap">
+<div class="warn">⚠️ Add-on <b>NO OFICIAL</b>. Sin relación con el Ayuntamiento de Zaragoza. Usa sus <b>datos abiertos</b> públicos. Los importes de tarifas se consultan en la fuente oficial (botón 💶).</div>
+<div class="tabs" id="tabs"></div>
+<div id="panels"></div>
+<div class="attrib">Fuente: <b>Ayuntamiento de Zaragoza — Datos Abiertos</b> (<a href="https://www.zaragoza.es/sede/portal/datos-abiertos/" target="_blank" rel="noopener">zaragoza.es</a>). Add-on <b>NO OFICIAL</b>, sin relación con el Ayuntamiento · DIAZGZA · for Home Assistant</div>
+</div>
+<script>
+const API=(s)=>fetch('api/'+s).then(r=>r.json());
+const TABS=[
+ {id:'piscinas',t:'🏊 Piscinas'},
+ {id:'bizi',t:'🚲 Bizi'},
+ {id:'parkings',t:'🅿️ Aparcamientos'},
+ {id:'agua',t:'💧 Calidad del agua'},
+ {id:'museos',t:'🏛️ Museos'},
+ {id:'tranvia',t:'🚊 Tranvía'},
+ {id:'bus',t:'🚌 Autobús (urb/interurb)'},
+];
+const tabsEl=document.getElementById('tabs'), panelsEl=document.getElementById('panels');
+const loaded={};
+TABS.forEach((x,i)=>{
+ const b=document.createElement('div');b.className='tab'+(i===0?' on':'');b.textContent=x.t;b.onclick=()=>show(x.id,b);tabsEl.appendChild(b);
+ const p=document.createElement('div');p.className='panel'+(i===0?' on':'');p.id='p-'+x.id;p.innerHTML='<div class="loading">Cargando…</div>';panelsEl.appendChild(p);
+});
+function show(id,b){
+ document.querySelectorAll('.tab').forEach(t=>t.classList.remove('on'));b.classList.add('on');
+ document.querySelectorAll('.panel').forEach(t=>t.classList.remove('on'));document.getElementById('p-'+id).classList.add('on');
+ if(!loaded[id]){loaded[id]=1;render(id);}
+}
+function head(title,src,fee){
+ let f=fee?` <a class="fee" href="${fee}" target="_blank" rel="noopener">💶 Tarifas oficiales</a>`:'';
+ return `<div class="head"><h3 class="h2">${title}</h3><div>${f}</div></div><div class="src">${src}</div>`;
+}
+function esc(s){return (s==null?'':(''+s)).replace(/[<>&]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));}
+function filt(id){const q=(document.getElementById('q-'+id)||{}).value||'';document.querySelectorAll('#p-'+id+' .c').forEach(c=>{c.style.display=c.dataset.n.toLowerCase().includes(q.toLowerCase())?'':'none';});}
+function search(id){return `<input class="search" id="q-${id}" placeholder="Buscar…" oninput="filt('${id}')">`;}
+
+async function render(id){
+ const el=document.getElementById('p-'+id);
+ try{
+  const d=await API(id);
+  if(id==='piscinas'){
+   let h=head('Aforo de piscinas municipales','Fuente: datos abiertos · /equipamiento/aforo',d.tarifas);
+   if(!d.temporada){h+='<div class="c">🌙 <b>Fuera de temporada.</b> El aforo en vivo solo está disponible cuando las piscinas están abiertas (verano).</div>';}
+   else{h+=search(id)+'<div class="grid">'+d.piscinas.map(p=>`<div class="c" data-n="${esc(p.nombre)}"><div class="t">${esc(p.nombre)}</div><div class="big">${p.libres??'—'}<span class="mut"> plazas libres</span></div><div class="mut">Aforo máx: ${p.max??'—'}</div></div>`).join('')+'</div>';}
+   el.innerHTML=h;
+  }else if(id==='bizi'){
+   let h=head('Estaciones Bizi (bici pública)','Fuente: datos abiertos · estación-bicicleta (≈2 min)',d.tarifas)+search(id);
+   h+='<div class="grid">'+d.estaciones.map(e=>`<div class="c" data-n="${esc(e.nombre)}"><div class="t">${esc(e.nombre)}</div><div class="big">${e.bicis??'—'}<span class="mut"> 🚲</span> · ${e.anclajes??'—'}<span class="mut"> 🅿️</span></div><div class="mut">${e.operativa?'<span class="pill pok">Operativa</span>':'<span class="pill pbad">No operativa</span>'}</div></div>`).join('')+'</div>';
+   el.innerHTML=h;
+  }else if(id==='parkings'){
+   let h=head('Aparcamientos públicos','Fuente: datos abiertos · aparcamiento-publico (ubicación y horario; sin ocupación en vivo)',d.tarifas)+search(id);
+   h+='<div class="grid">'+d.aparcamientos.map(a=>`<div class="c" data-n="${esc(a.nombre)} ${esc(a.dir)}"><div class="t">${esc(a.nombre)}</div><div class="mut">${esc(a.dir||'')}</div><div class="mut">🕒 ${esc(a.horario||'—')}</div></div>`).join('')+'</div>';
+   el.innerHTML=h;
+  }else if(id==='agua'){
+   let h=head('Calidad del agua de consumo','Fuente: datos abiertos · calidad-agua (red y depósitos; NO es agua de piscinas)',null)+search(id);
+   h+='<div class="grid">'+d.depositos.map(x=>{const ok=(x.estado||'').toUpperCase().includes('APTA');return `<div class="c" data-n="${esc(x.nombre)}"><div class="t">${esc(x.nombre)}</div><div>${ok?'<span class="pill pok">'+esc(x.estado)+'</span>':'<span class="pill pbad">'+esc(x.estado||'—')+'</span>'}</div><div class="mut">Muestra: ${esc(x.fecha||'—')}</div></div>`;}).join('')+'</div>';
+   el.innerHTML=h;
+  }else if(id==='museos'){
+   let h=head('Museos y monumentos','Fuente: datos abiertos · monumento (toca una ficha para horario y precio)',d.tarifas)+search(id);
+   h+='<div class="grid">'+d.museos.map(m=>`<div class="c" data-n="${esc(m.nombre)}" style="cursor:pointer" onclick="museo('${m.id}',this)"><div class="t">${esc(m.nombre)}</div><div class="mut">${esc(m.dir||'')}</div><div class="mut" style="color:var(--acc)">Ver horario y precio ▾</div></div>`).join('')+'</div>';
+   el.innerHTML=h;
+  }else if(id==='tranvia'){
+   let h=head('Tranvía — próximos pasos','Fuente: datos abiertos · parada-tranvia (≈2 min)',d.tarifas)+search(id);
+   h+='<div class="grid">'+d.paradas.map(p=>{const ds=p.destinos.length?p.destinos.map(x=>`<div class="row"><span>${esc(x.linea)} · ${esc(x.destino)}</span><span class="min">${x.min===0?'Ahora':esc(x.min)+' min'}</span></div>`).join(''):'<div class="mut">Sin datos</div>';return `<div class="c" data-n="${esc(p.nombre)}"><div class="t">${esc(p.nombre)}</div>${ds}</div>`;}).join('')+'</div>';
+   el.innerHTML=h;
+  }else if(id==='bus'){
+   let h=head('Autobús urbano e interurbano','Fuente: Ayuntamiento de Zaragoza · Datos Abiertos (poste-autobus). El tiempo real municipal es intermitente; los interurbanos (Consorcio/CTAZ) no publican tiempo real.',d.horarios);
+   h+='<div class="c" style="margin-bottom:10px">🚌 <b>Interurbanos (Consorcio/CTAZ):</b> busca tu parada (p. ej. «Navarra» o «603»). Las interurbanas aparecen como <code>rural-…</code>. Horarios oficiales en el <a href="'+d.horarios+'" target="_blank" rel="noopener">Consorcio</a>.</div>';
+   h+='<input class="search" id="q-bus" placeholder="Buscar parada por nombre, calle o línea (ej: 603, Navarra)…" onkeydown="if(event.key===\'Enter\')buscarPostes()">';
+   if(d.preconfig && d.preconfig.length){h+='<div class="src" style="margin:6px 0">Paradas configuradas</div><div class="grid">'+d.preconfig.map(tiemposCard).join('')+'</div>';}
+   h+='<div id="bus-res"></div>';
+   el.innerHTML=h;
+  }
+ }catch(e){el.innerHTML='<div class="warn">Error cargando datos: '+esc(e.message)+'</div>';}
+}
+async function museo(id,card){
+ const d=await API('museo?id='+encodeURIComponent(id));
+ const html=`<div class="row"><b>Horario</b><span>${esc(d.horario||'—')}</span></div><div class="row"><b>Precio</b><span>${esc(d.precio||'consultar fuente')}</span></div>`+(d.web?`<div class="row"><a href="${esc(d.web)}" target="_blank" rel="noopener">Web oficial ↗</a></div>`:'');
+ let box=card.querySelector('.det');
+ if(box){box.remove();return;}
+ box=document.createElement('div');box.className='det';box.style.marginTop='8px';box.innerHTML=html;card.appendChild(box);
+}
+function busLineas(t){return (t.lineas||[]).length?`<div class="mut">Líneas: ${t.lineas.map(esc).join(', ')}</div>`:'';}
+function busBody(t){return (t.buses&&t.buses.length)?t.buses.map(b=>`<div class="row"><span>${esc(b.linea)} · ${esc(b.destino)}</span><span class="min">${esc(b.tiempo)}</span></div>`).join(''):`<div class="mut">Sin tiempo real ahora. <a href="${t.horarios||'#'}" target="_blank" rel="noopener">Horarios →</a></div>`;}
+function busTag(iu){return iu?'<span class="pill" style="background:#2a1f3a;color:#c9a7ff">Interurbano</span>':'<span class="pill" style="background:#13263f;color:#7fb4ff">Urbano</span>';}
+function tiemposCard(t){return `<div class="c" data-n="${esc(t.nombre||t.poste)}"><div class="t">${esc(t.nombre||t.poste)}</div>${busTag(t.interurbano)} ${busLineas(t)}${busBody(t)}</div>`;}
+async function buscarPostes(){
+ const q=document.getElementById('q-bus').value.trim();const res=document.getElementById('bus-res');
+ if(!q){res.innerHTML='';return;}
+ res.innerHTML='<div class="loading">Buscando…</div>';
+ try{
+  const d=await API('postes?q='+encodeURIComponent(q));
+  if(!d.postes||!d.postes.length){res.innerHTML='<div class="c">Sin resultados para «'+esc(q)+'».</div>';return;}
+  res.innerHTML='<div class="src" style="margin:12px 0 6px">'+d.postes.length+' paradas</div><div class="grid">'+d.postes.map(p=>`<div class="c" style="cursor:pointer" onclick="verTiempos('${esc(p.id)}',this)"><div class="t">${esc(p.nombre)}</div>${busTag(p.interurbano)} <span class="mut" style="color:var(--acc)">Ver tiempos ▾</span></div>`).join('')+'</div>';
+ }catch(e){res.innerHTML='<div class="warn">Error: '+esc(e.message)+'</div>';}
+}
+async function verTiempos(id,card){
+ let box=card.querySelector('.det');if(box){box.remove();return;}
+ box=document.createElement('div');box.className='det';box.style.marginTop='8px';box.innerHTML='<span class="mut">Cargando…</span>';card.appendChild(box);
+ const t=await API('tiempos?poste='+encodeURIComponent(id));
+ box.innerHTML=busLineas(t)+busBody(t);
+}
+render('piscinas');
+</script>
+</body></html>
+"""
+
+
+def main():
+    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    print("Ayto ZGZ (no oficial): escuchando en el puerto %d (caché %ds)" % (PORT, CACHE_TTL), flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

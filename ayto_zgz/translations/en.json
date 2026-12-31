@@ -1,0 +1,12 @@
+{
+  "configuration": {
+    "bus_postes": {
+      "name": "Bus stops (postes)",
+      "description": "Fixed stops to show, comma-separated. Use the poste id with prefix: 'rural-220' (interurban/Consorcio) or 'tuzsa-1246' (urban). Optional: you can also search them in the panel."
+    },
+    "cache_segundos": {
+      "name": "Cache (seconds)",
+      "description": "How long API responses are cached to avoid hammering the city server (15–3600)."
+    }
+  }
+}

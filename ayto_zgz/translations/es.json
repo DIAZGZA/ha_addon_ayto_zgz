@@ -1,0 +1,12 @@
+{
+  "configuration": {
+    "bus_postes": {
+      "name": "Paradas de autobús (postes)",
+      "description": "Paradas a mostrar fijas, separadas por comas. Usa el id del poste con prefijo: 'rural-220' (interurbano/Consorcio) o 'tuzsa-1246' (urbano). Opcional: también puedes buscarlas en el panel."
+    },
+    "cache_segundos": {
+      "name": "Caché (segundos)",
+      "description": "Tiempo que se guardan en caché las respuestas de la API para no saturar el servidor del Ayuntamiento (15–3600)."
+    }
+  }
+}
