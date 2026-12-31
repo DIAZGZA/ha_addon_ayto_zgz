@@ -6,6 +6,7 @@ RUN apk add --no-cache python3
 COPY run.sh /run.sh
 COPY app.py /app/app.py
 COPY logo.png /app/logo.png
+COPY horarios_interurbano.json /app/horarios_interurbano.json
 RUN chmod a+x /run.sh
 
 CMD [ "/run.sh" ]

@@ -332,6 +332,65 @@ def sec_linea(lid):
     return {"id": lid, "title": d.get("title"), "sentidos": out, "horarios": TARIFAS["transporte"]}
 
 
+# ---- horarios programados de interurbanos (PDF del Consorcio, transcritos a JSON) ----
+try:
+    with open(os.path.join(HERE, "horarios_interurbano.json"), encoding="utf-8") as _hf:
+        HORARIOS = json.load(_hf)
+except Exception:  # noqa: BLE001
+    HORARIOS = {}
+
+
+def _hm(s):
+    h, m = str(s).split(":")
+    return int(h) * 60 + int(m)
+
+
+def _gen_salidas(seg):
+    """Expande un tramo (primera→última cada N min) + los pases 613 en una lista ordenada."""
+    p, u = _hm(seg["primera"]), _hm(seg["ultima"])
+    if u < p:
+        u += 1440
+    best = {}
+    t = p
+    while t <= u:
+        best[t % 1440] = "603"
+        t += seg["cada"]
+    for b in seg.get("b613", []):
+        best[_hm(b)] = "613"
+    return sorted(best.items())
+
+
+def sec_horario(linea):
+    """Próximas salidas programadas de una línea interurbana (no es tiempo real)."""
+    base = re.sub(r"R\d+$", "", (linea or "").strip())
+    h = HORARIOS.get(base)
+    if not h:
+        return {"disponible": False}
+    now = datetime.datetime.now()
+    dia = "LV" if now.weekday() < 5 else ("SAB" if now.weekday() == 5 else "DOMF")
+    dia_txt = {"LV": "Lunes a viernes", "SAB": "Sábados", "DOMF": "Domingos y festivos"}[dia]
+    now_min = now.hour * 60 + now.minute
+    sal = []
+    for key in ("ida", "vuelta"):
+        seg = h["servicio"][dia][key]
+        prox = []
+        for m, ln in _gen_salidas(seg):
+            d = m - now_min
+            if d < 0:
+                d += 1440
+            prox.append((d, m, ln))
+        prox.sort()
+        info = h["sentidos"][key]
+        sal.append({
+            "titulo": info["titulo"], "cabecera": info["cabecera"],
+            "cada": seg["cada"], "primera": seg["primera"], "ultima": seg["ultima"],
+            "proximas": [{"hora": "%02d:%02d" % (m // 60, m % 60), "linea": ln, "en": d}
+                         for d, m, ln in prox[:5]],
+        })
+    return {"disponible": True, "nombre": h["nombre"], "operador": h.get("operador"),
+            "pdf": h["pdf"], "nota": h["nota"], "dia": dia_txt, "sentidos": sal}
+
+
 ROUTES = {
     "piscinas": sec_piscinas, "bizi": sec_bizi, "parkings": sec_parkings,
     "agua": sec_agua, "museos": sec_museos, "tranvia": sec_tranvia, "bus": sec_bus,
@@ -384,6 +443,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, sec_postes(qs.get("q", [""])[0]))
             elif seg == "linea":
                 self._send(200, sec_linea(qs.get("id", [""])[0]))
+            elif seg == "horario":
+                self._send(200, sec_horario(qs.get("linea", [""])[0]))
             elif seg == "tiempos":
                 self._send(200, sec_tiempos(qs.get("poste", [""])[0]))
             elif seg in ROUTES:
@@ -556,16 +617,23 @@ async function loadLinea(id){
  const d=await API('linea?id='+encodeURIComponent(id));
  if(d.error||!d.sentidos||!d.sentidos.length){det.innerHTML='<div class="mut">Sin datos de paradas para esta línea.</div>';return;}
  window.__linea=d;
+ let hz='';
+ try{const H=await API('horario?linea='+encodeURIComponent(id));if(H&&H.disponible)hz=horarioCard(H);}catch(e){}
  const tabs=d.sentidos.map((s,i)=>`<button class="tab${i===0?' on':''}" id="sen-${i}" onclick="showSentido(${i})">→ ${esc(s.destino)}</button>`).join(' ');
- det.innerHTML=`<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">${tabs}</div><div id="sen-det"></div>`;
+ det.innerHTML=hz+`<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">${tabs}</div><div id="sen-det"></div>`;
  showSentido(0);
+}
+function horarioCard(H){
+ const dir=H.sentidos.map(s=>`<div class="c" style="margin:6px 0"><div class="t">${esc(s.titulo)}</div><div class="mut" style="margin-bottom:4px">Salidas desde <b>${esc(s.cabecera)}</b> · cada ~${s.cada} min (${esc(s.primera)}–${esc(s.ultima)})</div>`+
+  (s.proximas&&s.proximas.length?s.proximas.map(p=>`<div class="row"><span>${p.linea==='613'?'🔵 613':'🟢 603'} · ${esc(p.hora)}</span><span class="min">${p.en===0?'ahora':'en '+p.en+' min'}</span></div>`).join(''):'<div class="mut">Sin más salidas hoy</div>')+'</div>').join('');
+ return `<div class="c" style="margin-bottom:10px;border-color:var(--gold)"><div class="t">🕒 Horarios programados — ${esc(H.dia)}</div><div class="mut" style="margin-bottom:8px">${esc(H.nota)}</div>${dir}<div style="margin-top:8px"><a class="fee" href="${esc(H.pdf)}" target="_blank" rel="noopener">📄 PDF oficial (${esc(H.operador||'')})</a></div></div>`;
 }
 function showSentido(i){
  const d=window.__linea;if(!d)return;
  d.sentidos.forEach((_,j)=>{const b=document.getElementById('sen-'+j);if(b)b.classList.toggle('on',i===j);});
- const s=d.sentidos[i];
- document.getElementById('sen-det').innerHTML='<div class="mut" style="margin:4px 0 8px">'+s.paradas.length+' paradas · toca una para ver los tiempos</div>'+
-  s.paradas.map((p,n)=>`<div class="c" style="cursor:pointer;margin:6px 0" onclick="verTiempos('${esc(p.poste)}',this)"><div class="t">${n+1}. ${esc(p.nombre||('Poste '+p.num))}</div><span class="mut">Poste ${esc(p.num||p.poste)}</span> <span class="mut" style="color:var(--acc)">· ver tiempos ▾</span></div>`).join('');
+ const s=d.sentidos[i];const iu=window.__tipo==='interurbano';
+ document.getElementById('sen-det').innerHTML='<div class="mut" style="margin:4px 0 8px">'+s.paradas.length+' paradas'+(iu?' · interurbano: sin tiempo real público (usa los Horarios de arriba)':' · toca una para ver los tiempos')+'</div>'+
+  s.paradas.map((p,n)=>{const clk=iu?'':` style="cursor:pointer" onclick="verTiempos('${esc(p.poste)}',this)"`;const hint=iu?'':' <span class="mut" style="color:var(--acc)">· ver tiempos ▾</span>';return `<div class="c" style="margin:6px 0"${clk}><div class="t">${n+1}. ${esc(p.nombre||('Poste '+p.num))}</div><span class="mut">Poste ${esc(p.num||p.poste)}</span>${hint}</div>`;}).join('');
 }
 function busLineas(t){return (t.lineas||[]).length?`<div class="mut">Líneas: ${t.lineas.map(esc).join(', ')}</div>`:'';}
 function busBody(t){return (t.buses&&t.buses.length)?t.buses.map(b=>`<div class="row"><span>${esc(b.linea)} · ${esc(b.destino)}</span><span class="min">${esc(b.tiempo)}</span></div>`).join(''):`<div class="mut">Sin tiempo real ahora. <a href="${t.horarios||'#'}" target="_blank" rel="noopener">Horarios →</a></div>`;}

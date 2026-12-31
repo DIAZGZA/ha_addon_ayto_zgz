@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- **🕒 Horarios programados de interurbanos** en el explorador de línea: como el Consorcio (CTAZ) **no publica API de tiempo real** (solo su app y PDFs), al elegir una línea interurbana se muestran las **próximas salidas programadas** por sentido (desde cabecera), con el tipo de día (laborables/sábados/domingos y festivos), la frecuencia y enlace al **PDF oficial**. Primera línea cargada: **603/613 (Zaragoza–Casetas–Sobradiel)**.
+- Las paradas interurbanas ya no intentan tiempo real (no existe público); indican que se usen los horarios.
+- Nota: es horario **programado**, no tiempo real; los festivos siguen el horario de domingo.
+
 ## 0.4.0
 
 - **🚌 Explorador de transporte por línea** en la pestaña Autobús: elige **tipo** (🏙️ urbano / 🚍 interurbano del Consorcio), selecciona la **línea** en un desplegable (59 urbanas + 21 recorridos interurbanos), elige el **sentido** (ida/vuelta, por su destino) y recorre las **paradas en orden**; toca una parada para ver sus **tiempos**. Se mantiene el buscador de parada y las paradas configuradas.

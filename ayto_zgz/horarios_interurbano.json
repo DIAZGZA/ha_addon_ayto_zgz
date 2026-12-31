@@ -1,0 +1,26 @@
+{
+  "603": {
+    "nombre": "603 / 613 · Zaragoza – Casetas – Sobradiel",
+    "operador": "Alsa · Ágreda",
+    "pdf": "https://www.ctaz.es/wp-content/uploads/2026/05/C19_603-613_Triptico_TRZ_270526-1.pdf",
+    "nota": "Horario PROGRAMADO (no es tiempo real). 603 = Zaragoza–Casetas; 613 llega además a Sobradiel. Los festivos siguen el horario de domingo. Consulta el PDF oficial para la hora exacta en cada parada.",
+    "sentidos": {
+      "ida": {"titulo": "Zaragoza → Casetas → Sobradiel", "cabecera": "Zaragoza"},
+      "vuelta": {"titulo": "Sobradiel → Casetas → Zaragoza", "cabecera": "Casetas"}
+    },
+    "servicio": {
+      "LV": {
+        "ida":    {"primera": "05:00", "ultima": "23:00", "cada": 10, "b613": ["06:10", "08:50", "11:50", "14:50", "17:50", "20:50", "22:30"]},
+        "vuelta": {"primera": "05:45", "ultima": "23:45", "cada": 10, "b613": ["07:10", "09:50", "12:50", "15:50", "18:50", "21:50", "23:30"]}
+      },
+      "SAB": {
+        "ida":    {"primera": "06:00", "ultima": "23:30", "cada": 10, "b613": ["07:30", "13:30", "19:30"]},
+        "vuelta": {"primera": "06:45", "ultima": "00:15", "cada": 10, "b613": ["08:30", "14:30", "20:30"]}
+      },
+      "DOMF": {
+        "ida":    {"primera": "07:00", "ultima": "23:00", "cada": 30, "b613": ["07:30", "13:40", "19:50"]},
+        "vuelta": {"primera": "07:45", "ultima": "23:45", "cada": 30, "b613": ["08:25", "14:35", "20:45"]}
+      }
+    }
+  }
+}
