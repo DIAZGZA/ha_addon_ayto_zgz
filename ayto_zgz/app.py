@@ -236,20 +236,53 @@ def _poste_list():
     return _result(d)
 
 
+def _ctaz_stops_all():
+    return _ctaz("/stops/").get("stops") or []
+
+
 def sec_postes(q):
-    """Busca paradas de autobús por nombre, calle o número de línea."""
-    q = (q or "").strip().lower()
+    """Busca paradas por nombre/calle/línea. Incluye las paradas del Consorcio (CTAZ)."""
+    q = (q or "").strip()
+    ql = q.lower()
     out = []
+    # Si es un número de línea del Consorcio, devolver TODO su recorrido (ida y vuelta).
+    if re.fullmatch(r"[A-Za-z]?\d{1,4}[A-Za-z]?", q):
+        linea = next((x for x in _ctaz_lineas_raw()
+                      if (x.get("id_linea") or "").lower() == ql), None)
+        if linea:
+            det = sec_ctaz_linea(linea.get("id"))
+            for s in det.get("sentidos", []):
+                for p in s.get("paradas", []):
+                    out.append({"id": "ctaz-stop:" + str(p.get("num")),
+                                "nombre": "%s · → %s" % (p.get("nombre"), s.get("destino")),
+                                "lineas": [linea.get("id_linea")], "interurbano": True})
+            if out:
+                return {"postes": out,
+                        "nota": "Paradas del recorrido oficial del Consorcio (ida y vuelta). "
+                                "Las interurbanas no tienen tiempo real público."}
+    # Búsqueda por nombre/calle en los postes municipales (urbano, con tiempo real).
     for e in _poste_list():
         t = e.get("title") or ""
-        if q and q not in t.lower():
+        if q and ql not in t.lower():
             continue
         pid = str(e.get("id") or "")
         out.append({"id": pid, "nombre": t, "lineas": _lineas_de(t),
                     "interurbano": pid.startswith("rural")})
-        if len(out) >= 60:
+        if len(out) >= 45:
             break
-    return {"postes": out, "nota": "Las paradas interurbanas (Consorcio/CTAZ) usan id 'rural-…'."}
+    # Y en las paradas del Consorcio (por nombre o por código exacto).
+    for s in _ctaz_stops_all():
+        code = str(s.get("stop_id") or "")
+        name = s.get("stop_name") or ""
+        if q and ql not in name.lower() and q != code:
+            continue
+        out.append({"id": "ctaz-stop:" + code, "nombre": name + " · Consorcio",
+                    "lineas": [], "interurbano": True})
+        if len(out) >= 80:
+            break
+    return {"postes": out,
+            "nota": "Urbanas (id tuzsa-…): tiempo real. Interurbanas del Consorcio (CTAZ): "
+                    "sin tiempo real público; mira el recorrido y el horario en el explorador por línea."}
 
 
 def sec_tiempos(poste):
@@ -257,6 +290,11 @@ def sec_tiempos(poste):
     poste = (poste or "").strip()
     if not poste:
         return {"error": "sin poste"}
+    if poste.startswith("ctaz-stop:"):
+        return {"poste": poste.split(":", 1)[1], "nombre": None, "lineas": [], "buses": [],
+                "interurbano": True, "horarios": TARIFAS["transporte"],
+                "nota": "Parada del Consorcio (interurbano): sin tiempo real público. "
+                        "Consulta el horario en el explorador por línea."}
     ids = [poste] if "-" in poste else ["rural-" + poste, "tuzsa-" + poste]
     title = None
     destinos = []
@@ -824,7 +862,7 @@ function showSentido(i){
  document.getElementById('sen-det').innerHTML=prox+head+body;
 }
 function busLineas(t){return (t.lineas||[]).length?`<div class="mut">Líneas: ${t.lineas.map(esc).join(', ')}</div>`:'';}
-function busBody(t){return (t.buses&&t.buses.length)?t.buses.map(b=>`<div class="row"><span>${esc(b.linea)} · ${esc(b.destino)}</span><span class="min">${esc(b.tiempo)}</span></div>`).join(''):`<div class="mut">Sin tiempo real ahora. <a href="${t.horarios||'#'}" target="_blank" rel="noopener">Horarios →</a></div>`;}
+function busBody(t){return (t.buses&&t.buses.length)?t.buses.map(b=>`<div class="row"><span>${esc(b.linea)} · ${esc(b.destino)}</span><span class="min">${esc(b.tiempo)}</span></div>`).join(''):`<div class="mut">${t.nota?esc(t.nota):'Sin tiempo real ahora.'} <a href="${t.horarios||'#'}" target="_blank" rel="noopener">Horarios →</a></div>`;}
 function busTag(iu){return iu?'<span class="pill" style="background:#2a1f3a;color:#c9a7ff">Interurbano</span>':'<span class="pill" style="background:#13263f;color:#7fb4ff">Urbano</span>';}
 function tiemposCard(t){return `<div class="c" data-n="${esc(t.nombre||t.poste)}"><div class="t">${esc(t.nombre||t.poste)}</div>${busTag(t.interurbano)} ${busLineas(t)}${busBody(t)}</div>`;}
 async function buscarPostes(){

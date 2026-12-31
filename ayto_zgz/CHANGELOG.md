@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.1
+
+- **🔎 Buscador de parada con interurbano**: al buscar un **número de línea del Consorcio** (p. ej. `603`) ahora salen **todas sus paradas, ida y vuelta** (recorrido oficial del CTAZ); antes solo aparecían las urbanas de un sentido. También se pueden buscar paradas del Consorcio por **nombre o código** (p. ej. `70`, `Utebo`).
+- Las paradas interurbanas indican que no tienen tiempo real público y remiten al horario del explorador por línea.
+
 ## 0.8.0
 
 - **⏱️ Hora estimada de paso por parada** en las líneas interurbanas: al elegir un sentido, toca una salida de cabecera y el panel calcula la **hora aproximada en cada parada**, repartida por la **distancia** entre paradas (coordenadas oficiales) y anclada a la **duración real del trayecto** (origen→destino del sistema del Consorcio). Se indica "~HH:MM · en N min" por parada.
