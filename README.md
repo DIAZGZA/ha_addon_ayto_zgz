@@ -28,7 +28,7 @@ Panel (ingress) que reúne en pestañas los datos de la ciudad de Zaragoza en Ho
 | 💧 **Calidad del agua** | Apta/no apta por depósito; **toca** para ver los valores de la muestra (E. coli, cloro, pH, trihalometanos… con límite legal) | ✅ | — |
 | 🏛️ **Museos** | Catálogo con horario y precio | — | 💶 |
 | 🚊 **Tranvía** | Próximos pasos por parada | ✅ | 💶 |
-| 🚌 **Autobús (urbano + interurbano)** | Explorador por línea → sentido → parada → tiempos (+buscador). Urbano: tiempo real. Interurbano (CTAZ): **horario oficial (PDF) de cada línea** y, en la 603/613, próximas salidas calculadas | Urbano ✅ · Interurbano horario | 💶 |
+| 🚌 **Autobús (urbano + interurbano)** | Explorador por línea → sentido → parada. Urbano: paradas y **tiempo real** (Ayto). Interurbano: **recorrido oficial de paradas + horario programado** (próximas salidas) del **Consorcio (CTAZ)**, con PDF oficial de respaldo | Urbano ✅ · Interurbano recorrido+horario | 💶 |
 | 🚦 **Tráfico** | Incidencias en vía pública (cortes, obras): calle, motivo, tramo y fin | ✅ | — |
 | 🌫️ **Calidad del aire** | 8 estaciones con NO₂, O₃, PM10, PM2.5, NO, SO₂, CO… (µg/m³) | ✅ | — |
 

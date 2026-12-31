@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+
+- **🚍 Interurbano desde el sistema del Consorcio (CTAZ)**: el explorador de líneas interurbanas ahora usa la API del Consorcio, con el **recorrido oficial completo de paradas en orden** (nombre y código) y el **horario programado real** (próximas salidas de cabecera por sentido). Arregla las paradas que faltaban en la 603 (ahora 22/24) y añade el resto de líneas metropolitanas con datos (410, 501, 510, 602, 603, 610).
+- Las líneas interurbanas sin recorrido cargado en el Consorcio muestran su **PDF oficial** como respaldo.
+- Nota: el horario es **programado**, no tiempo real (el Consorcio no publica tiempo real abierto); para el detalle por tipo de día, el PDF oficial.
+
 ## 0.6.0
 
 - **🕒 Todas las líneas interurbanas con su horario oficial**: al elegir cualquier interurbana (101, 102/103, 201, 501, 601, 602/612, 603/613, 604) el panel muestra su tarjeta de horario con enlace al **PDF oficial del Consorcio (CTAZ)**.

@@ -16,6 +16,9 @@ _raw_postes = (os.environ.get("BUS_POSTES", "") or os.environ.get("BUS_POSTE", "
 BUS_POSTES = [p.strip() for p in _raw_postes.replace(";", ",").split(",") if p.strip()]
 BASE = "https://www.zaragoza.es/sede/servicio"
 BASE_RT = "https://www.zaragoza.es/api/recurso/urbanismo-infraestructuras/transporte-urbano"
+# API del Consorcio de Transportes del Área de Zaragoza (metropolitano/interurbano).
+# Da líneas, recorridos (horario programado) y paradas en orden de las líneas 60x/4xx/5xx.
+CTAZ = "https://api.consorciozaragoza.es/api/v1"
 UA = "HomeAssistant-AytoZGZ/0.1 (+no-oficial)"
 
 # Atribución obligatoria (condiciones de reutilización): texto, no el escudo oficial.
@@ -294,23 +297,107 @@ def _linea_key(x):
     return (0, int(m.group(1)), x) if m else (1, 0, x)
 
 
+def _ctaz(path):
+    return _get(CTAZ + path)
+
+
+def _ctaz_lineas_raw():
+    return [x for x in (_ctaz("/lines/").get("lines") or []) if isinstance(x, dict)]
+
+
+def _ctaz_label(x):
+    lin = x.get("id_linea", "")
+    nm = re.sub(r"^\s*%s\s*-\s*" % re.escape(lin), "", x.get("name", "")).strip()
+    return "%s · %s" % (lin, nm or x.get("name", ""))
+
+
+def sec_ctaz_lineas():
+    """Líneas metropolitanas/interurbanas del Consorcio (sin los búhos N)."""
+    out = []
+    for x in _ctaz_lineas_raw():
+        lin = x.get("id_linea", "")
+        if not lin or lin.startswith("N"):
+            continue
+        out.append({"id": "ctaz:" + x.get("id", ""), "linea": lin, "label": _ctaz_label(x)})
+    out.sort(key=lambda r: _linea_key(r["linea"]))
+    return out
+
+
 def sec_lineas():
-    """Listado de líneas de autobús, separadas en urbanas e interurbanas (Consorcio)."""
-    urb, inter = [], []
-    for lid in _linea_ids():
-        (inter if re.fullmatch(r"\d+R\d+", lid) else urb).append(lid)
+    """Listado de líneas de autobús: urbanas (Ayto) e interurbanas (Consorcio/CTAZ)."""
+    urb = [lid for lid in _linea_ids() if not re.fullmatch(r"\d+R\d+", lid)]
     urb.sort(key=_linea_key)
-    inter.sort(key=_linea_key)
     return {
-        "urbano": [{"id": x, "label": x.replace("_", " ")} for x in urb],
-        "interurbano": [{"id": x, "label": re.sub(r"R(\d+)$", r" · recorrido \1", x)} for x in inter],
+        "urbano": [{"id": x, "label": "Línea " + x.replace("_", " ")} for x in urb],
+        "interurbano": [{"id": r["id"], "label": r["label"]} for r in sec_ctaz_lineas()],
         "horarios": TARIFAS["transporte"],
+    }
+
+
+def _ctaz_proximas(dep_times, n=6):
+    now = datetime.datetime.now()
+    now_min = now.hour * 60 + now.minute
+    mins = sorted({int(t[:2]) * 60 + int(t[3:5]) for t in dep_times if len(t) >= 5})
+    prox = []
+    for m in mins:
+        d = m - now_min
+        if d < 0:
+            d += 1440
+        prox.append((d, m))
+    prox.sort()
+    return [{"hora": "%02d:%02d" % (m // 60, m % 60), "en": d} for d, m in prox[:n]]
+
+
+def sec_ctaz_linea(cid):
+    """Detalle de una línea del Consorcio: sentidos con paradas en orden + horario programado."""
+    info = next((x for x in _ctaz_lineas_raw() if x.get("id") == cid), None)
+    if not info:
+        return {"error": "línea del Consorcio no encontrada"}
+    lin = info.get("id_linea", "")
+    routes = _ctaz("/routes/%s/" % cid).get("routes") or []
+    sentidos = []
+    for isr, desde, hasta in (("0", info.get("from"), info.get("to")),
+                              ("1", info.get("to"), info.get("from"))):
+        deps = [a for a in routes if a.get("isreturn") == isr]
+        # elegir, entre las variantes de ruta de este sentido, la de más paradas
+        best = []
+        for rt in sorted({a.get("route") for a in deps}):
+            s = _ctaz("/stops_route/%s/%s/%s/" % (cid, rt, isr)).get("stops_route") or []
+            if len(s) > len(best):
+                best = s
+        if not deps and not best:
+            continue
+        paradas = [{"nombre": s.get("name"), "num": s.get("code"), "poste": s.get("code"),
+                    "lat": s.get("latitud"), "lon": s.get("longitud")} for s in best]
+        dep_times = [a.get("depttime", "") for a in deps]
+        sentidos.append({
+            "destino": hasta or (paradas[-1]["nombre"] if paradas else ""),
+            "titulo": "%s → %s" % (desde or "", hasta or ""),
+            "paradas": paradas, "proximas": _ctaz_proximas(dep_times),
+            "primera": (min(dep_times)[:5] if dep_times else ""),
+            "ultima": (max(dep_times)[:5] if dep_times else ""),
+            "salidas": len(deps),
+        })
+    h = HORARIOS.get(lin) or {}
+    return {
+        "id": "ctaz:" + cid, "id_linea": lin, "ctaz": True,
+        "title": _ctaz_label(info), "from": info.get("from"), "to": info.get("to"),
+        "pdf": h.get("pdf"), "operador": "Consorcio de Transportes del Área de Zaragoza (CTAZ)",
+        "nota": ("Paradas y horario del sistema del Consorcio (CTAZ). El horario es "
+                 "PROGRAMADO, no es tiempo real. Para el detalle por día (laborables/sábados/"
+                 "festivos) consulta el PDF oficial."),
+        "sentidos": sentidos, "horarios": TARIFAS["transporte"],
     }
 
 
 def sec_linea(lid):
     """Detalle de una línea: sentidos (ida/vuelta) con sus paradas en orden."""
     lid = (lid or "").strip()
+    if lid.startswith("ctaz:"):
+        cid = lid.split(":", 1)[1]
+        if re.fullmatch(r"[0-9]+", cid):
+            return sec_ctaz_linea(cid)
+        return {"error": "línea no válida"}
     if not lid or not re.fullmatch(r"[A-Za-z0-9_]+", lid):
         return {"error": "línea no válida"}
     d = fetch("/urbanismo-infraestructuras/transporte-urbano/linea-autobus/%s" % lid)
@@ -574,7 +661,7 @@ async function render(id){
    el.innerHTML=h;
   }else if(id==='bus'){
    const L=await API('lineas');
-   let h=head('Autobús urbano e interurbano','Fuente: datos abiertos · linea-autobus (líneas y paradas) + poste-autobus (tiempos). Elige tipo y línea, luego el sentido y una parada.',L.horarios);
+   let h=head('Autobús urbano e interurbano','Urbano: datos abiertos del Ayuntamiento (líneas, paradas y tiempos reales). Interurbano: sistema del Consorcio (CTAZ) con recorrido oficial y horario programado. Elige tipo y línea, luego el sentido.',L.horarios);
    h+=`<div class="c" style="margin-bottom:12px"><div class="t">🚌 Explorar por línea</div>
     <div style="display:flex;gap:6px;margin:8px 0;flex-wrap:wrap">
      <button class="tab on" id="bt-urbano" onclick="setTipo('urbano')">🏙️ Urbano</button>
@@ -612,7 +699,7 @@ function setTipo(t){
  const bu=document.getElementById('bt-urbano'),bi=document.getElementById('bt-interurbano');
  if(bu)bu.classList.toggle('on',t==='urbano');if(bi)bi.classList.toggle('on',t==='interurbano');
  const sel=document.getElementById('lin-sel');const arr=(window.__lineas||{})[t]||[];
- sel.innerHTML='<option value="">Elige una línea… ('+arr.length+')</option>'+arr.map(l=>`<option value="${esc(l.id)}">Línea ${esc(l.label)}</option>`).join('');
+ sel.innerHTML='<option value="">Elige una línea… ('+arr.length+')</option>'+arr.map(l=>`<option value="${esc(l.id)}">${esc(l.label)}</option>`).join('');
  document.getElementById('lin-det').innerHTML='';
 }
 async function loadLinea(id){
@@ -620,10 +707,13 @@ async function loadLinea(id){
  if(!id){det.innerHTML='';return;}
  det.innerHTML='<div class="loading">Cargando línea…</div>';
  const d=await API('linea?id='+encodeURIComponent(id));
- if(d.error||!d.sentidos||!d.sentidos.length){det.innerHTML='<div class="mut">Sin datos de paradas para esta línea.</div>';return;}
+ if(d.error){det.innerHTML='<div class="mut">Sin datos de paradas para esta línea.</div>';return;}
+ if(!d.sentidos||!d.sentidos.length){
+  det.innerHTML=(d.ctaz?ctazCard(d):'')+'<div class="mut">Esta línea no tiene el recorrido cargado en el sistema del Consorcio'+(d.pdf?'; consulta el PDF oficial de arriba.':'.')+'</div>';return;}
  window.__linea=d;
  let hz='';
- try{const H=await API('horario?linea='+encodeURIComponent(id));if(H&&H.disponible)hz=horarioCard(H);}catch(e){}
+ if(d.ctaz){hz=ctazCard(d);}
+ else{try{const H=await API('horario?linea='+encodeURIComponent(id));if(H&&H.disponible)hz=horarioCard(H);}catch(e){}}
  const tabs=d.sentidos.map((s,i)=>`<button class="tab${i===0?' on':''}" id="sen-${i}" onclick="showSentido(${i})">→ ${esc(s.destino)}</button>`).join(' ');
  det.innerHTML=hz+`<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">${tabs}</div><div id="sen-det"></div>`;
  showSentido(0);
@@ -636,12 +726,19 @@ function horarioCard(H){
  const pdf=H.pdf?`<div style="margin-top:8px"><a class="fee" href="${esc(H.pdf)}" target="_blank" rel="noopener">📄 Horario oficial PDF (${esc(H.operador||'CTAZ')})</a></div>`:'';
  return `<div class="c" style="margin-bottom:10px;border-color:var(--gold)"><div class="t">${titulo}</div><div class="mut" style="margin-bottom:8px">${esc(H.nota)}</div>${dir}${pdf}</div>`;
 }
+function ctazCard(d){
+ const pdf=d.pdf?`<div style="margin-top:8px"><a class="fee" href="${esc(d.pdf)}" target="_blank" rel="noopener">📄 Horario oficial PDF (CTAZ)</a></div>`:'';
+ return `<div class="c" style="margin-bottom:10px;border-color:var(--gold)"><div class="t">🕒 ${esc(d.title)}</div><div class="mut" style="margin-bottom:6px">${esc(d.nota)}</div>${pdf}</div>`;
+}
 function showSentido(i){
  const d=window.__linea;if(!d)return;
  d.sentidos.forEach((_,j)=>{const b=document.getElementById('sen-'+j);if(b)b.classList.toggle('on',i===j);});
  const s=d.sentidos[i];const iu=window.__tipo==='interurbano';
- document.getElementById('sen-det').innerHTML='<div class="mut" style="margin:4px 0 8px">'+s.paradas.length+' paradas'+(iu?' · interurbano: sin tiempo real público (usa los Horarios de arriba)':' · toca una para ver los tiempos')+'</div>'+
-  s.paradas.map((p,n)=>{const clk=iu?'':` style="cursor:pointer" onclick="verTiempos('${esc(p.poste)}',this)"`;const hint=iu?'':' <span class="mut" style="color:var(--acc)">· ver tiempos ▾</span>';return `<div class="c" style="margin:6px 0"${clk}><div class="t">${n+1}. ${esc(p.nombre||('Poste '+p.num))}</div><span class="mut">Poste ${esc(p.num||p.poste)}</span>${hint}</div>`;}).join('');
+ let prox='';
+ if(s.proximas&&s.proximas.length){prox='<div class="src" style="margin:6px 0 2px">🚍 Próximas salidas de cabecera'+(s.primera?' ('+esc(s.primera)+'–'+esc(s.ultima)+', '+s.salidas+'/día)':'')+'</div>'+s.proximas.map(p=>`<div class="row"><span>${esc(p.hora)}</span><span class="min">${p.en===0?'ahora':'en '+p.en+' min'}</span></div>`).join('')+'<div class="mut" style="margin:2px 0 8px">Horario programado (no es tiempo real).</div>';}
+ const clickable=!iu&&!d.ctaz;
+ document.getElementById('sen-det').innerHTML=prox+'<div class="mut" style="margin:4px 0 8px">'+s.paradas.length+' paradas'+(clickable?' · toca una para ver los tiempos':(d.ctaz?' · recorrido oficial del Consorcio':' · interurbano: sin tiempo real público'))+'</div>'+
+  s.paradas.map((p,n)=>{const clk=clickable?` style="cursor:pointer" onclick="verTiempos('${esc(p.poste)}',this)"`:'';const hint=clickable?' <span class="mut" style="color:var(--acc)">· ver tiempos ▾</span>':'';return `<div class="c" style="margin:6px 0"${clk}><div class="t">${n+1}. ${esc(p.nombre||('Poste '+p.num))}</div><span class="mut">${p.num?('Parada '+esc(p.num)):('Poste '+esc(p.poste))}</span>${hint}</div>`;}).join('');
 }
 function busLineas(t){return (t.lineas||[]).length?`<div class="mut">Líneas: ${t.lineas.map(esc).join(', ')}</div>`:'';}
 function busBody(t){return (t.buses&&t.buses.length)?t.buses.map(b=>`<div class="row"><span>${esc(b.linea)} · ${esc(b.destino)}</span><span class="min">${esc(b.tiempo)}</span></div>`).join(''):`<div class="mut">Sin tiempo real ahora. <a href="${t.horarios||'#'}" target="_blank" rel="noopener">Horarios →</a></div>`;}
